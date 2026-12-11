@@ -530,10 +530,19 @@ private fun FullPlayer(onClose: () -> Unit) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text(fmt(pos), style = MaterialTheme.typography.bodySmall); Text(fmt(dur), style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            val rep = PlayerConnection.repeat
+            IconButton(PlayerConnection::cycleRepeat) {
+                Icon(if (rep == androidx.media3.common.Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                    when (rep) { androidx.media3.common.Player.REPEAT_MODE_ONE -> "Repetir canción"; androidx.media3.common.Player.REPEAT_MODE_ALL -> "Repetir lista"; else -> "No repetir" },
+                    tint = if (rep == androidx.media3.common.Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+            }
             IconButton(PlayerConnection::previous) { Icon(Icons.Filled.SkipPrevious, "Anterior", Modifier.size(40.dp)) }
             FilledIconButton(PlayerConnection::toggle, Modifier.size(72.dp)) { Icon(if (PlayerConnection.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Reproducir/pausar", Modifier.size(40.dp)) }
             IconButton(PlayerConnection::next) { Icon(Icons.Filled.SkipNext, "Siguiente", Modifier.size(40.dp)) }
+            Spacer(Modifier.size(48.dp))
         }
+        Text(when (PlayerConnection.repeat) { androidx.media3.common.Player.REPEAT_MODE_ONE -> "Repetir canción"; androidx.media3.common.Player.REPEAT_MODE_ALL -> "Repetir lista"; else -> "" },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         AssistChip({ showQueue = true }, { Text("Cola (${PlayerConnection.queue.size})") }, leadingIcon = { Icon(Icons.Filled.QueueMusic, null, Modifier.size(18.dp)) })
