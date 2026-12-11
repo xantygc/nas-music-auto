@@ -470,6 +470,7 @@ private fun FullPlayer(onClose: () -> Unit) {
         FilterChip(PlayerConnection.radio, { PlayerConnection.toggleRadio() }, { Text(if (PlayerConnection.radio) "Radio activada: estilo similar" else "Radio por estilo") },
             leadingIcon = { Icon(Icons.Filled.Radio, null, Modifier.size(18.dp)) })
         }
+        PlayerConnection.radioError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall) }
         PlayerConnection.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp)) }
         Spacer(Modifier.weight(1f))
     }

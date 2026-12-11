@@ -57,25 +57,37 @@ class PlaybackService : MediaLibraryService() {
         .setDisplayName(if (radio) "Radio: activada" else "Radio: desactivada")
         .setSessionCommand(SessionCommand(Ids.CMD_RADIO, Bundle.EMPTY)).build()
 
-    private fun setRadio(on: Boolean) {
+    private var lastItem: MediaItem? = null
+
+    private fun setRadio(on: Boolean, error: String? = null) {
         radio = on
-        session?.setSessionExtras(Bundle().apply { putBoolean("radio", on) })
+        session?.setSessionExtras(Bundle().apply { putBoolean("radio", on); if (error != null) putString("radio_error", error) })
         session?.setMediaButtonPreferences(ImmutableList.of(radioButton()))
-        if (on) topUp()
+        if (on && error == null) topUp()
     }
 
-    /** Si quedan menos de 2 canciones en la cola, añade 3 más del mismo estilo que la actual. */
+    /**
+     * Si quedan menos de 2 canciones en la cola, añade 3 más del mismo estilo que la actual.
+     * Con la cola vacía parte de la última canción que sonó y arranca la reproducción.
+     */
     private fun topUp() {
         scope.launch(Dispatchers.Main) {
             if (topping || !radio) return@launch
             val p = session?.player ?: return@launch
-            val cur = p.currentMediaItem ?: return@launch
-            if (p.mediaItemCount - p.currentMediaItemIndex - 1 >= 2) return@launch
+            val seed = p.currentMediaItem ?: lastItem
+            if (seed == null) { setRadio(true, "Reproduce primero una canción para que la radio sepa qué estilo seguir"); return@launch }
+            if (p.currentMediaItem != null && p.mediaItemCount - p.currentMediaItemIndex - 1 >= 2) return@launch
             topping = true
             try {
-                val next = withContext(Dispatchers.IO) { nextRadioSongs(cur, 3) }
+                val next = withContext(Dispatchers.IO) { nextRadioSongs(seed, 3) }
+                if (next.isEmpty()) { setRadio(true, "No encontré canciones parecidas en tu biblioteca"); return@launch }
+                val wasEmpty = p.currentMediaItem == null
                 if (radio) p.addMediaItems(next)
-            } catch (_: Exception) { } finally { topping = false }
+                if (wasEmpty) { p.prepare(); p.play() }
+                session?.setSessionExtras(Bundle().apply { putBoolean("radio", true) })
+            } catch (e: Exception) {
+                setRadio(true, "La radio no pudo cargar canciones: ${e.message ?: "error de conexión"}")
+            } finally { topping = false }
         }
     }
 
@@ -87,7 +99,9 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun nextRadioSongs(cur: MediaItem, n: Int): List<MediaItem> {
         val genre = cur.mediaMetadata.extras?.getString("genre").orEmpty()
         val artist = cur.mediaMetadata.artist?.toString().orEmpty()
-        val albums = if (genre.isNotEmpty()) client.albums(genre = genre) else client.albums(artist = artist.ifEmpty { null })
+        var albums = if (genre.isNotEmpty()) runCatching { client.albums(genre = genre) }.getOrDefault(emptyList()) else emptyList()
+        if (albums.isEmpty() && artist.isNotEmpty()) albums = runCatching { client.albums(artist = artist) }.getOrDefault(emptyList())
+        if (albums.isEmpty()) albums = client.albums()
         val songs = albums.shuffled().take(6).flatMap { client.songs(it.name, it.artist) }
         val curId = Ids.songId(cur.mediaId)
         val pool = songs.filter { it.id != curId && it.id !in recent }.shuffled()
@@ -110,7 +124,7 @@ class PlaybackService : MediaLibraryService() {
             .setMediaButtonPreferences(ImmutableList.of(radioButton())).build()
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                mediaItem?.let { recent.addLast(Ids.songId(it.mediaId)); while (recent.size > 100) recent.removeFirst() }
+                mediaItem?.let { lastItem = it; recent.addLast(Ids.songId(it.mediaId)); while (recent.size > 100) recent.removeFirst() }
                 if (radio) topUp()
             }
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { if (radio) topUp() }

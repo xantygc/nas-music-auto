@@ -23,6 +23,7 @@ object PlayerConnection : Player.Listener {
     var durationMs by mutableLongStateOf(0L); private set
     var error by mutableStateOf<String?>(null); private set
     var radio by mutableStateOf(false); private set
+    var radioError by mutableStateOf<String?>(null); private set
     /** Cola de reproducción actual y posición de la canción que suena. */
     val queue = mutableStateListOf<MediaItem>()
     var queueIndex by mutableIntStateOf(0); private set
@@ -31,7 +32,7 @@ object PlayerConnection : Player.Listener {
         if (controller != null) return
         val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
         val f = MediaController.Builder(ctx, token).setListener(object : MediaController.Listener {
-            override fun onExtrasChanged(controller: MediaController, extras: android.os.Bundle) { radio = extras.getBoolean("radio") }
+            override fun onExtrasChanged(controller: MediaController, extras: android.os.Bundle) { radio = extras.getBoolean("radio"); radioError = extras.getString("radio_error") }
         }).buildAsync()
         f.addListener({
             val c = f.get(); controller = c; c.addListener(this); refresh(c)
