@@ -1,0 +1,381 @@
+package com.example.synologymusic
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val client get() = Services.client
+
+/** Clave de caché de una carátula: la URL sin el identificador de sesión (_sid), que cambia en cada inicio de sesión. */
+private fun coverKey(url: String) = url.replace(Regex("[?&]_sid=[^&]*"), "")
+
+@Composable
+private fun CoverImage(model: Any, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val request = remember(model) {
+        coil3.request.ImageRequest.Builder(ctx).data(model).apply {
+            if (model is String) { val k = coverKey(model); memoryCacheKey(k); diskCacheKey(k) }
+        }.build()
+    }
+    AsyncImage(request, null, modifier, contentScale = contentScale)
+}
+
+/** Como runCatching, pero deja pasar la cancelación de corrutinas (si no, se mostraba como error al seguir escribiendo). */
+private inline fun <T> attempt(block: () -> T): Result<T> = try { Result.success(block()) }
+    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (e: Throwable) { Result.failure(e) }
+
+@Composable
+private fun QueueMenu(onNext: () -> Unit, onAdd: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Box {
+        IconButton({ open = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text("Reproducir a continuación") }, { open = false; onNext(); android.widget.Toast.makeText(ctx, "Se reproducirá a continuación", android.widget.Toast.LENGTH_SHORT).show() })
+            DropdownMenuItem({ Text("Añadir a la cola") }, { open = false; onAdd(); android.widget.Toast.makeText(ctx, "Añadido a la cola", android.widget.Toast.LENGTH_SHORT).show() })
+        }
+    }
+}
+
+// ---------------- Conexión ----------------
+@Composable
+fun LoginScreen(onDone: () -> Unit) {
+    val s = Services.settings
+    var server by remember { mutableStateOf(s.server) }
+    var user by remember { mutableStateOf(s.user) }
+    var pass by remember { mutableStateOf(s.password) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var needOtp by remember { mutableStateOf(false) }
+    var otp by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().padding(28.dp),
+        verticalArrangement = Arrangement.Center) {
+        Icon(Icons.Filled.LibraryMusic, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(12.dp))
+        Text("Conecta con tu Synology", style = MaterialTheme.typography.headlineMedium)
+        Text("Usa tu ID de QuickConnect (p. ej. miNAS) o la dirección completa.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(24.dp))
+        OutlinedTextField(server, { server = it }, label = { Text("QuickConnect o dirección") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(user, { user = it }, label = { Text("Usuario") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(pass, { pass = it }, label = { Text("Contraseña") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+        if (needOtp) { Spacer(Modifier.height(12.dp))
+            OutlinedTextField(otp, { otp = it }, label = { Text("Código de verificación (2FA)") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()) }
+        error?.let { Spacer(Modifier.height(12.dp)); Text(it, color = MaterialTheme.colorScheme.error) }
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = {
+            busy = true; error = null
+            s.server = server.trim(); s.user = user.trim(); s.password = pass
+            scope.launch {
+                try { client.logout(); client.login(otp); onDone() }
+                catch (e: Exception) {
+                    error = e.message ?: "No se pudo conectar"
+                    if ((e as? SynologyException)?.code in listOf(403, 404)) needOtp = true else s.clear()
+                }
+                busy = false
+            }
+        }, enabled = !busy && server.isNotBlank() && user.isNotBlank() && pass.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = CircleShape) {
+            if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary) else Text("Conectar")
+        }
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = { s.demo = true; client.logout(); onDone() }, modifier = Modifier.fillMaxWidth()) { Text("Probar sin NAS (modo demostración)") }
+    }
+}
+
+// ---------------- Navegación ----------------
+private sealed interface Route {
+    data class ArtistR(val name: String) : Route
+    data class AlbumR(val album: Album) : Route
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScreen(onLogout: () -> Unit) {
+    var tab by remember { mutableIntStateOf(0) }
+    val stack = remember { mutableStateListOf<Route>() }
+    var showPlayer by remember { mutableStateOf(false) }
+    var genre by remember { mutableStateOf<String?>(null) }
+    val top = stack.lastOrNull()
+    BackHandler(enabled = showPlayer) { showPlayer = false }
+    BackHandler(enabled = !showPlayer && stack.isNotEmpty()) { stack.removeLast() }
+
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(title = { Text(when (top) { is Route.ArtistR -> top.name; is Route.AlbumR -> top.album.name
+                    null -> listOf("Artistas", "Álbumes", "Buscar")[tab] }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = { if (top != null) IconButton({ stack.removeLast() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") } },
+                    actions = { if (top == null) IconButton(onLogout) { Icon(Icons.AutoMirrored.Filled.Logout, "Cerrar sesión") } },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
+            },
+            bottomBar = {
+                Column {
+                    if (PlayerConnection.current != null) MiniPlayer(onOpen = { showPlayer = true })
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        listOf(Icons.Filled.Person to "Artistas", Icons.Filled.Album to "Álbumes", Icons.Filled.Search to "Buscar").forEachIndexed { i, (ic, label) ->
+                            NavigationBarItem(selected = tab == i, onClick = { tab = i; stack.clear() }, icon = { Icon(ic, label) }, label = { Text(label) })
+                        }
+                    }
+                }
+            }) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) {
+                when (val r = top) {
+                    is Route.ArtistR -> AlbumGrid(load = { client.albums(r.name) }, key = r.name) { stack += Route.AlbumR(it) }
+                    is Route.AlbumR -> AlbumScreen(r.album)
+                    null -> when (tab) {
+                        0 -> Column { GenreFilter(genre) { genre = it }; ArtistList(genre) { stack += Route.ArtistR(it.name) } }
+                        1 -> Column { GenreFilter(genre) { genre = it }; AlbumsTab(genre) { stack += Route.AlbumR(it) } }
+                        else -> SearchTab(onArtist = { stack += Route.ArtistR(it.name) }, onAlbum = { stack += Route.AlbumR(it) })
+                    }
+                }
+            }
+        }
+        if (showPlayer) FullPlayer(onClose = { showPlayer = false })
+    }
+}
+
+/** Fila de chips con los estilos (géneros) de Audio Station; si la API no responde, no se muestra. */
+@Composable
+private fun GenreFilter(selected: String?, onSelect: (String?) -> Unit) {
+    var genres by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(Unit) { attempt { client.genres() }.onSuccess { genres = it } }
+    if (genres.isEmpty()) return
+    androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { FilterChip(selected == null, { onSelect(null) }, { Text("Todos") }) }
+        items(genres) { g -> FilterChip(selected == g, { onSelect(if (selected == g) null else g) }, { Text(g) }) }
+    }
+}
+
+@Composable
+private fun <T> Loadable(key: Any, load: suspend () -> T, content: @Composable (T) -> Unit) {
+    var state by remember(key) { mutableStateOf<Result<T>?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(key, retry) { state = null; state = attempt { load() } }
+    when (val r = state) {
+        null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+        else -> r.fold({ content(it) }, {
+            Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                Text(it.message ?: "Error de conexión", color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(12.dp)); Button({ retry++ }) { Text("Reintentar") }
+            }
+        })
+    }
+}
+
+@Composable
+private fun Cover(url: Any, size: Dp, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(6.dp), modifier: Modifier = Modifier) {
+    CoverImage(url, modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant))
+}
+
+@Composable
+private fun ArtistList(genre: String?, onClick: (Artist) -> Unit) = Loadable("artists:$genre", { client.artists(genre) }) { list ->
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(list, key = { it.name }) { a -> ArtistRow(a, onClick) }
+    }
+}
+
+@Composable
+private fun ArtistRow(a: Artist, onClick: (Artist) -> Unit) = Row(Modifier.fillMaxWidth().clickable { onClick(a) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Cover(client.artistCoverUrl(a.name), 56.dp, CircleShape)
+    Spacer(Modifier.width(16.dp)); Text(a.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun AlbumGrid(load: suspend () -> List<Album>, key: Any, onClick: (Album) -> Unit) = Loadable(key, load) { list -> AlbumGridContent(list, onClick) }
+
+@Composable
+private fun AlbumGridContent(list: List<Album>, onClick: (Album) -> Unit) {
+    if (list.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Sin álbumes", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    else LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        items(list, key = { it.artist + "|" + it.name }) { a -> AlbumCard(a, onClick) }
+    }
+}
+
+/** Álbumes con filtros: estilo (en el NAS), década y orden (en el móvil, sobre los datos ya cargados). */
+@Composable
+private fun AlbumsTab(genre: String?, onClick: (Album) -> Unit) = Loadable("albums:$genre", {
+    val filtered = client.albums(genre = genre)
+    filtered to (if (genre != null) client.albums().size else -1)
+}) { (list, total) ->
+    var sort by remember { mutableIntStateOf(0) }
+    var decade by remember { mutableStateOf<Int?>(null) }
+    val decades = list.filter { it.year > 0 }.map { it.year / 10 * 10 }.distinct().sortedDescending()
+    val shown = list.filter { decade == null || it.year / 10 * 10 == decade }.let {
+        when (sort) { 1 -> it.sortedByDescending { a -> a.year }; 2 -> it.sortedBy { a -> a.artist.lowercase() }; else -> it }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (genre != null && total == list.size && total > 0)
+            Text("Aviso: el NAS parece ignorar el filtro de estilo (devuelve todos los álbumes).", Modifier.padding(12.dp, 4.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(12.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { Text("Ordenar:", Modifier.padding(top = 8.dp, end = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            listOf("Nombre", "Año", "Artista").forEachIndexed { i, l -> item { FilterChip(sort == i, { sort = i }, { Text(l) }) } }
+        }
+        if (decades.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(12.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { FilterChip(decade == null, { decade = null }, { Text("Todas las épocas") }) }
+            items(decades) { d -> FilterChip(decade == d, { decade = if (decade == d) null else d }, { Text("${d}s") }) }
+        }
+        AlbumGridContent(shown, onClick)
+    }
+}
+
+@Composable
+private fun AlbumCard(a: Album, onClick: (Album) -> Unit) = Column(Modifier.clickable { onClick(a) }) {
+    CoverImage(client.albumCoverUrl(a.name, a.artist), Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+    Spacer(Modifier.height(6.dp))
+    Text(a.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(a.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun AlbumScreen(album: Album) = Loadable(album, { client.songs(album.name, album.artist) }) { songs ->
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Cover(client.albumCoverUrl(album.name, album.artist), 240.dp, RoundedCornerShape(10.dp))
+                Spacer(Modifier.height(14.dp))
+                Text(album.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(album.artist, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(14.dp))
+                Button({ PlayerConnection.play(Ids.album(album), album.name, album.artist, client.albumCoverUrl(album.name, album.artist)) },
+                    shape = CircleShape, modifier = Modifier.height(48.dp)) { Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Reproducir") }
+                Spacer(Modifier.height(8.dp))
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                OutlinedButton({ PlayerConnection.enqueue(Ids.album(album), album.name, album.artist, client.albumCoverUrl(album.name, album.artist)); android.widget.Toast.makeText(ctx, "Álbum añadido a la cola", android.widget.Toast.LENGTH_SHORT).show() },
+                    shape = CircleShape, modifier = Modifier.height(44.dp)) { Icon(Icons.Filled.QueueMusic, null); Spacer(Modifier.width(6.dp)); Text("Añadir álbum a la cola") }
+            }
+        }
+        itemsIndexed(songs) { i, s -> SongRow(s, i + 1) { PlayerConnection.play(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) } }
+    }
+}
+
+private fun <T> androidx.compose.foundation.lazy.LazyListScope.itemsIndexed(list: List<T>, row: @Composable (Int, T) -> Unit) =
+    items(list.size) { row(it, list[it]) }
+
+@Composable
+private fun SongRow(s: Song, n: Int, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text("${s.track.takeIf { it > 0 } ?: n}", Modifier.width(32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.weight(1f)) {
+        Text(s.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(s.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (s.durationMs > 0) Text(fmt(s.durationMs), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    QueueMenu({ PlayerConnection.enqueue(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id), next = true) },
+        { PlayerConnection.enqueue(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) })
+}
+
+@Composable
+private fun SearchTab(onArtist: (Artist) -> Unit, onAlbum: (Album) -> Unit) {
+    var q by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<Result<SearchResult>?>(null) }
+    LaunchedEffect(q) {
+        if (q.length < 2) { result = null; return@LaunchedEffect }
+        delay(400); result = attempt { client.search(q) }
+    }
+    Column(Modifier.fillMaxSize()) {
+        OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true, shape = CircleShape,
+            placeholder = { Text("Artistas, álbumes o canciones") }, leadingIcon = { Icon(Icons.Filled.Search, null) })
+        result?.fold({ r ->
+            LazyColumn(Modifier.fillMaxSize()) {
+                if (r.artists.isNotEmpty()) { item { Header("Artistas") }; items(r.artists) { ArtistRow(it, onArtist) } }
+                if (r.albums.isNotEmpty()) { item { Header("Álbumes") }; items(r.albums) { a ->
+                    Row(Modifier.fillMaxWidth().clickable { onAlbum(a) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cover(client.albumCoverUrl(a.name, a.artist), 56.dp); Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) { Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(a.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        QueueMenu({ PlayerConnection.enqueue(Ids.album(a), a.name, a.artist, client.albumCoverUrl(a.name, a.artist), next = true) }, { PlayerConnection.enqueue(Ids.album(a), a.name, a.artist, client.albumCoverUrl(a.name, a.artist)) }) } } }
+                if (r.songs.isNotEmpty()) { item { Header("Canciones") }; items(r.songs) { s ->
+                    Row(Modifier.fillMaxWidth().clickable { PlayerConnection.play(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cover(client.songCoverUrl(s.id), 48.dp); Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) { Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${s.artist} · ${s.album}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        QueueMenu({ PlayerConnection.enqueue(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id), next = true) }, { PlayerConnection.enqueue(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) }) } } }
+                if (r.artists.isEmpty() && r.albums.isEmpty() && r.songs.isEmpty()) item { Text("Sin resultados", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        }, { Text(it.message ?: "Error de búsqueda", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error) })
+    }
+}
+
+@Composable private fun Header(t: String) = Text(t, Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp), style = MaterialTheme.typography.titleMedium)
+
+// ---------------- Reproductor ----------------
+@Composable
+private fun MiniPlayer(onOpen: () -> Unit) {
+    val item = PlayerConnection.current ?: return
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+        .clickable(onClick = onOpen).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Cover(artOf(item.mediaMetadata) ?: "", 44.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(item.mediaMetadata.title?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+            Text(item.mediaMetadata.artist?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        IconButton(PlayerConnection::toggle) { Icon(if (PlayerConnection.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Reproducir/pausar") }
+    }
+}
+
+@Composable
+private fun FullPlayer(onClose: () -> Unit) {
+    val item = PlayerConnection.current
+    var pos by remember { mutableLongStateOf(0L) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(PlayerConnection.isPlaying, dragging) { while (!dragging) { pos = PlayerConnection.positionMs; delay(500) } }
+    val dur = PlayerConnection.durationMs
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth()) { IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Cerrar", Modifier.size(32.dp)) } }
+        Spacer(Modifier.weight(1f))
+        CoverImage(item?.mediaMetadata?.let { artOf(it) } ?: "", Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+        Spacer(Modifier.height(28.dp))
+        Text(item?.mediaMetadata?.title?.toString().orEmpty(), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
+        Text(item?.mediaMetadata?.artist?.toString().orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+        Slider(value = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
+            onValueChange = { dragging = true; pos = (it * dur).toLong() },
+            onValueChangeFinished = { PlayerConnection.seekTo(pos); dragging = false })
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text(fmt(pos), style = MaterialTheme.typography.bodySmall); Text(fmt(dur), style = MaterialTheme.typography.bodySmall) }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            IconButton(PlayerConnection::previous) { Icon(Icons.Filled.SkipPrevious, "Anterior", Modifier.size(40.dp)) }
+            FilledIconButton(PlayerConnection::toggle, Modifier.size(72.dp)) { Icon(if (PlayerConnection.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Reproducir/pausar", Modifier.size(40.dp)) }
+            IconButton(PlayerConnection::next) { Icon(Icons.Filled.SkipNext, "Siguiente", Modifier.size(40.dp)) }
+        }
+        PlayerConnection.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp)) }
+        Spacer(Modifier.weight(1f))
+    }
+}
+
+private fun artOf(m: androidx.media3.common.MediaMetadata): Any? = m.artworkUri?.toString() ?: m.artworkData
+
+private fun fmt(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }

@@ -1,0 +1,22 @@
+# Compilación
+build/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+captures/
+# Local y secretos
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+google-services.json
+.env
+publicacion/privado/
+# Binarios de publicación
+*.apk
+*.aab
+*.apks

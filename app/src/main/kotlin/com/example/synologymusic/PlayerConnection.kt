@@ -1,0 +1,59 @@
+package com.example.synologymusic
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.MoreExecutors
+
+/** Puente entre la UI Compose y el MediaLibraryService (mismo player que usa Android Auto). */
+object PlayerConnection : Player.Listener {
+    private var controller: MediaController? = null
+    var current by mutableStateOf<MediaItem?>(null); private set
+    var isPlaying by mutableStateOf(false); private set
+    var durationMs by mutableLongStateOf(0L); private set
+    var error by mutableStateOf<String?>(null); private set
+
+    fun connect(ctx: Context) {
+        if (controller != null) return
+        val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
+        val f = MediaController.Builder(ctx, token).buildAsync()
+        f.addListener({
+            val c = f.get(); controller = c; c.addListener(this); refresh(c)
+        }, MoreExecutors.directExecutor())
+    }
+
+    private fun refresh(c: Player) { current = c.currentMediaItem; isPlaying = c.isPlaying; durationMs = c.duration.coerceAtLeast(0) }
+    override fun onEvents(player: Player, events: Player.Events) = refresh(player)
+    override fun onPlayerError(e: androidx.media3.common.PlaybackException) { error = "No se pudo reproducir (${e.errorCodeName})" }
+    fun clearError() { error = null }
+
+    val positionMs get() = controller?.currentPosition ?: 0L
+
+    /** Pide al servicio reproducir un elemento; el servicio lo expande (canción -> álbum, álbum, artista). */
+    fun play(mediaId: String, title: String, subtitle: String?, artwork: String?) {
+        val c = controller ?: return
+        val md = MediaMetadata.Builder().setTitle(title).setArtist(subtitle).setArtworkUri(artwork?.let(android.net.Uri::parse)).build()
+        c.setMediaItem(MediaItem.Builder().setMediaId(mediaId).setMediaMetadata(md).build())
+        c.prepare(); c.play()
+    }
+    /** Añade una canción o un álbum a la cola; si no hay nada reproduciéndose, empieza a sonar. */
+    fun enqueue(mediaId: String, title: String, subtitle: String?, artwork: String?, next: Boolean = false) {
+        val c = controller ?: return
+        if (c.mediaItemCount == 0) { play(mediaId, title, subtitle, artwork); return }
+        val md = MediaMetadata.Builder().setTitle(title).setArtist(subtitle).setArtworkUri(artwork?.let(android.net.Uri::parse)).build()
+        val item = MediaItem.Builder().setMediaId(mediaId).setMediaMetadata(md).build()
+        if (next) c.addMediaItems(c.currentMediaItemIndex + 1, listOf(item)) else c.addMediaItems(listOf(item))
+    }
+    fun toggle() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
+    fun next() { controller?.seekToNextMediaItem() }
+    fun previous() { controller?.seekToPreviousMediaItem() }
+    fun seekTo(ms: Long) { controller?.seekTo(ms) }
+}

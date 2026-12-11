@@ -1,0 +1,193 @@
+package com.example.synologymusic
+
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.IOException
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
+import java.util.concurrent.TimeUnit
+
+data class Artist(val name: String)
+data class Album(val name: String, val artist: String, val year: Int = 0)
+data class Song(
+    val id: String, val title: String, val artist: String, val album: String,
+    val albumArtist: String, val track: Int, val disc: Int, val durationMs: Long,
+)
+data class SearchResult(val artists: List<Artist>, val albums: List<Album>, val songs: List<Song>)
+
+class SynologyException(message: String, val code: Int = 0) : Exception(message)
+
+/** Cliente mínimo de la API web de Audio Station (no documentada oficialmente). */
+class SynologyClient(private val settings: Settings) {
+    val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+
+    @Volatile private var sid: String? = null
+    private val base get() = settings.baseUrl.trimEnd('/')
+
+    private fun url(path: String, params: Map<String, String>, withSid: Boolean = true): String {
+        val b = "$base/webapi/$path".toHttpUrl().newBuilder()
+        params.forEach { (k, v) -> b.addQueryParameter(k, v) }
+        if (withSid) sid?.let { b.addQueryParameter("_sid", it) }
+        return b.build().toString()
+    }
+
+    private suspend fun getJson(u: String): JSONObject = withContext(Dispatchers.IO) {
+        try {
+            http.newCall(Request.Builder().url(u).build()).execute().use { r ->
+                val body = r.body.string()
+                if (!r.isSuccessful) throw SynologyException("El NAS respondió HTTP ${r.code}")
+                if (!body.trimStart().startsWith("{")) throw SynologyException("La dirección no devolvió la API de Synology (recibí una página web). Revisa el ID de QuickConnect o la dirección.")
+                JSONObject(body)
+            }
+        } catch (e: IOException) {
+            throw SynologyException("No se pudo conectar con el NAS: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /** Resuelve un ID de QuickConnect a la URL del relé HTTPS: consulta global.quickconnect.to y sigue la redirección al servidor regional. */
+    private suspend fun resolveQuickConnect(id: String): String = withContext(Dispatchers.IO) {
+        var hosts = listOf("global.quickconnect.to")
+        val body = JSONObject(mapOf("version" to 1, "command" to "get_server_info", "stop_when_error" to false, "stop_when_success" to false,
+            "id" to "dsm_portal_https", "serverID" to id, "is_gofile" to false, "path" to "")).toString().toRequestBody("application/json".toMediaType())
+        repeat(3) {
+            val next = ArrayList<String>()
+            for (h in hosts) {
+                try {
+                    http.newCall(Request.Builder().url("https://$h/Serv.php").post(body).build()).execute().use { r ->
+                        val j = JSONObject(r.body.string())
+                        if (j.optInt("errno", -1) == 0) {
+                            val region = j.optJSONObject("env")?.optString("relay_region").orEmpty()
+                            if (region.isNotEmpty()) return@withContext "https://$id.$region.quickconnect.to"
+                        }
+                        j.optJSONArray("sites")?.let { a -> for (i in 0 until a.length()) next += a.getString(i) }
+                    }
+                } catch (_: Exception) { }
+            }
+            if (next.isEmpty()) return@repeat
+            hosts = next
+        }
+        throw SynologyException("No se encontró el ID de QuickConnect «$id». Comprueba que está bien escrito y que QuickConnect está activado en el NAS.")
+    }
+
+    private suspend fun ensureBase() {
+        if (settings.isQuickConnectId && settings.resolved.isBlank()) settings.resolved = resolveQuickConnect(settings.server.trim())
+    }
+
+    suspend fun login(otp: String? = null): String {
+        ensureBase()
+        val r = try { getJson(url("entry.cgi", mapOf(
+            "api" to "SYNO.API.Auth", "version" to "6", "method" to "login",
+            "account" to settings.user, "passwd" to settings.password,
+            "session" to "AudioStation", "format" to "sid") +
+            (if (!otp.isNullOrBlank()) mapOf("otp_code" to otp.trim(), "enable_device_token" to "yes", "device_name" to "NAS Music Auto") else emptyMap()) +
+            (if (settings.deviceId.isNotEmpty()) mapOf("device_id" to settings.deviceId) else emptyMap()), withSid = false)) }
+        catch (e: SynologyException) { if (settings.isQuickConnectId) settings.resolved = ""; throw e }
+        if (!r.optBoolean("success")) {
+            val code = r.optJSONObject("error")?.optInt("code") ?: 0
+            throw SynologyException(when (code) {
+                400 -> "Usuario o contraseña incorrectos"
+                401, 402 -> "Cuenta desactivada o sin permisos"
+                403 -> "Introduce el código de verificación en dos pasos"
+                404 -> "Código de verificación incorrecto"
+                else -> "Error de inicio de sesión ($code)"
+            }, code)
+        }
+        val data = r.getJSONObject("data")
+        data.optString("did").takeIf { it.isNotEmpty() }?.let { settings.deviceId = it }
+        return data.getString("sid").also { sid = it }
+    }
+
+    /** Llama a una API de Audio Station, reautenticando si la sesión caducó. */
+    private suspend fun call(cgi: String, api: String, version: Int, method: String, extra: Map<String, String> = emptyMap()): JSONObject {
+        repeat(2) { attempt ->
+            if (sid == null) login()
+            val r = getJson(url("AudioStation/$cgi", mapOf("api" to api, "version" to "$version", "method" to method) + extra))
+            if (r.optBoolean("success")) return r.optJSONObject("data") ?: JSONObject()
+            val code = r.optJSONObject("error")?.optInt("code") ?: 0
+            if (attempt == 0 && code in listOf(105, 106, 107, 119)) { sid = null; return@repeat }
+            throw SynologyException("Error de Audio Station ($code)", code)
+        }
+        throw SynologyException("No se pudo completar la petición")
+    }
+
+    private val page = 500
+
+    private suspend fun <T> paged(cgi: String, api: String, v: Int, key: String, extra: Map<String, String>, map: (JSONObject) -> T): List<T> {
+        val out = ArrayList<T>()
+        var offset = 0
+        while (true) {
+            val d = call(cgi, api, v, "list", extra + mapOf("offset" to "$offset", "limit" to "$page"))
+            val arr = d.optJSONArray(key) ?: break
+            for (i in 0 until arr.length()) out += map(arr.getJSONObject(i))
+            offset += arr.length()
+            if (arr.length() < page || offset >= d.optInt("total", Int.MAX_VALUE)) break
+        }
+        return out
+    }
+
+    private fun artistOf(o: JSONObject) = Artist(o.optString("name"))
+    private fun albumOf(o: JSONObject) = Album(
+        o.optString("name"),
+        o.optString("album_artist").ifEmpty { o.optString("artist") }.ifEmpty { o.optString("display_artist") },
+        o.optInt("year"))
+
+    private fun songOf(o: JSONObject): Song {
+        val tag = o.optJSONObject("additional")?.optJSONObject("song_tag")
+        val audio = o.optJSONObject("additional")?.optJSONObject("song_audio")
+        return Song(
+            id = o.optString("id"),
+            title = o.optString("title").ifEmpty { tag?.optString("title").orEmpty() }.ifEmpty { o.optString("path").substringAfterLast('/') },
+            artist = tag?.optString("artist").orEmpty(),
+            album = tag?.optString("album").orEmpty(),
+            albumArtist = tag?.optString("album_artist").orEmpty().ifEmpty { tag?.optString("artist").orEmpty() },
+            track = tag?.optInt("track") ?: 0,
+            disc = tag?.optInt("disc") ?: 0,
+            durationMs = (audio?.optLong("duration") ?: 0L) * 1000,
+        )
+    }
+
+    suspend fun genres(): List<String> = if (settings.demo) DemoData.genres() else paged("genre.cgi", "SYNO.AudioStation.Genre", 3, "genres",
+        mapOf("library" to "all", "sort_by" to "name", "sort_direction" to "ASC")) { it.optString("name") }.filter { it.isNotBlank() }
+
+    suspend fun artists(genre: String? = null): List<Artist> = if (settings.demo) DemoData.artists(genre) else paged("artist.cgi", "SYNO.AudioStation.Artist", 4, "artists",
+        buildMap { put("library", "all"); put("sort_by", "name"); put("sort_direction", "ASC"); if (genre != null) put("genre", genre) }, ::artistOf)
+
+    suspend fun albums(artist: String? = null, genre: String? = null): List<Album> = if (settings.demo) DemoData.albums(artist, genre) else paged("album.cgi", "SYNO.AudioStation.Album", 3, "albums",
+        buildMap { put("library", "all"); put("sort_by", "name"); put("sort_direction", "ASC"); if (artist != null) put("artist", artist); if (genre != null) put("genre", genre) }, ::albumOf)
+
+    suspend fun songs(album: String, albumArtist: String): List<Song> = if (settings.demo) DemoData.songs(album, albumArtist) else paged("song.cgi", "SYNO.AudioStation.Song", 3, "songs",
+        mapOf("library" to "all", "album" to album, "album_artist" to albumArtist, "additional" to "song_tag,song_audio"), ::songOf)
+        .sortedWith(compareBy({ it.disc }, { it.track }))
+
+    suspend fun search(keyword: String): SearchResult {
+        if (settings.demo) return DemoData.search(keyword)
+        val d = call("search.cgi", "SYNO.AudioStation.Search", 1, "list", mapOf(
+            "keyword" to keyword, "library" to "all", "additional" to "song_tag,song_audio",
+            "artist_offset" to "0", "artist_limit" to "20", "album_offset" to "0", "album_limit" to "30", "song_offset" to "0", "song_limit" to "50"))
+        fun <T> list(key: String, f: (JSONObject) -> T) = d.optJSONArray(key)?.let { a -> (0 until a.length()).map { f(a.getJSONObject(it)) } } ?: emptyList()
+        return SearchResult(list("artists", ::artistOf), list("albums", ::albumOf), list("songs", ::songOf))
+    }
+
+    // --- URLs (llevan el sid; Coil/ExoPlayer las piden directamente) ---
+    fun songCoverUrl(id: String) = if (settings.demo) DemoData.songCover(id) else url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getsongcover", "id" to id))
+    fun albumCoverUrl(name: String, artist: String) = if (settings.demo) DemoData.albumCover(name) else url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getcover", "album_name" to name, "album_artist_name" to artist))
+    fun artistCoverUrl(name: String) = if (settings.demo) DemoData.artistCover(name) else url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getcover", "artist_name" to name))
+    fun streamUrl(id: String) = if (settings.demo) DemoData.streamUrl(id) else url("AudioStation/stream.cgi", mapOf("api" to "SYNO.AudioStation.Stream", "version" to "2", "method" to "stream", "id" to id))
+
+    suspend fun ensureSession() { if (sid == null) login() }
+    fun logout() { sid = null }
+}
+
+object Services {
+    lateinit var settings: Settings
+    lateinit var client: SynologyClient
+    fun init(ctx: android.content.Context) {
+        if (!::settings.isInitialized) { settings = Settings(ctx.applicationContext); client = SynologyClient(settings) }
+    }
+}

@@ -1,0 +1,194 @@
+package com.example.synologymusic
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
+import androidx.media3.session.SessionError
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.guava.future
+
+/** Identificadores del árbol de contenido: root, artists, albums, artist:<n>, album:<artista>|<álbum>, song:<id>@<álbum>. */
+object Ids {
+    const val ENQUEUE = "enqueue:"
+    const val ROOT = "root"; const val ARTISTS = "artists"; const val ALBUMS = "albums"; const val GENRES = "genres"
+    fun genre(name: String) = "genre:" + Uri.encode(name)
+    fun artist(name: String) = "artist:" + Uri.encode(name)
+    fun album(a: Album) = "album:" + Uri.encode(a.artist) + "|" + Uri.encode(a.name)
+    fun song(s: Song) = "song:" + s.id + "@" + Uri.encode(album(Album(s.album, s.albumArtist)))
+    fun parseAlbum(id: String): Album { val (a, n) = id.removePrefix("album:").split("|", limit = 2); return Album(Uri.decode(n), Uri.decode(a)) }
+    fun songId(id: String) = id.removePrefix("song:").substringBefore('@')
+    fun songAlbumId(id: String) = id.substringAfter('@', "").let { Uri.decode(it) }
+}
+
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val client get() = Services.client
+
+    override fun onCreate() {
+        super.onCreate()
+        Services.init(this)
+        val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, OkHttpDataSource.Factory(client.http))))
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        session = MediaLibrarySession.Builder(this, player, Callback()).setSessionActivity(open).build()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onDestroy() {
+        scope.cancel()
+        session?.run { player.release(); release() }
+        session = null
+        super.onDestroy()
+    }
+
+    // ---- Construcción de MediaItems ----
+    private fun folder(id: String, title: String, subtitle: String? = null, art: String? = null, type: Int = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED) = MediaItem.Builder().setMediaId(id)
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setSubtitle(subtitle).art(art)
+            .setIsBrowsable(true).setIsPlayable(false).setMediaType(type).build()).build()
+
+    private fun songItem(s: Song) = MediaItem.Builder().setMediaId(Ids.song(s))
+        .setUri(client.streamUrl(s.id))
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(s.title).setArtist(s.artist).setAlbumTitle(s.album).setAlbumArtist(s.albumArtist)
+            .setTrackNumber(s.track.takeIf { it > 0 }).art(client.songCoverUrl(s.id))
+            .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
+
+    private fun enqueueItem(albumId: String) = MediaItem.Builder().setMediaId(Ids.ENQUEUE + albumId)
+        .setMediaMetadata(MediaMetadata.Builder().setTitle("＋ Añadir álbum a la cola").setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
+
+    private fun albumItem(a: Album) = folder(Ids.album(a), a.name, a.artist, client.albumCoverUrl(a.name, a.artist), MediaMetadata.MEDIA_TYPE_ALBUM)
+    private fun artistItem(a: Artist) = folder(Ids.artist(a.name), a.name, null, client.artistCoverUrl(a.name), MediaMetadata.MEDIA_TYPE_ARTIST)
+
+    /** Carátula: URL normal o, para los assets del modo demo, los bytes de la imagen (Android Auto no puede leer assets). */
+    private fun MediaMetadata.Builder.art(url: String?): MediaMetadata.Builder {
+        if (url == null) return this
+        if (url.startsWith("file:///android_asset/")) {
+            runCatching { assets.open(url.removePrefix("file:///android_asset/")).use { it.readBytes() } }
+                .onSuccess { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+            return this
+        }
+        return setArtworkUri(Uri.parse(url))
+    }
+
+    private fun <T> List<T>.pageOf(page: Int, size: Int) = drop(page * size).take(size)
+
+    private suspend fun children(parentId: String): List<MediaItem> = when {
+        parentId == Ids.ROOT -> listOf(folder(Ids.ARTISTS, "Artistas"), folder(Ids.ALBUMS, "Álbumes"), folder(Ids.GENRES, "Géneros"))
+        parentId == Ids.ARTISTS -> client.artists().map(::artistItem)
+        parentId == Ids.ALBUMS -> client.albums().map(::albumItem)
+        parentId == Ids.GENRES -> client.genres().map { folder(Ids.genre(it), it) }
+        parentId.startsWith("genre:") -> client.albums(genre = Uri.decode(parentId.removePrefix("genre:"))).map(::albumItem)
+        parentId.startsWith("artist:") -> client.albums(Uri.decode(parentId.removePrefix("artist:"))).map(::albumItem)
+        parentId.startsWith("album:") -> listOf(enqueueItem(parentId)) + Ids.parseAlbum(parentId).let { client.songs(it.name, it.artist) }.map(::songItem)
+        else -> emptyList()
+    }
+
+    private suspend fun searchItems(q: String): List<MediaItem> = client.search(q).let { r ->
+        r.songs.map(::songItem) + r.albums.map(::albumItem) + r.artists.map(::artistItem)
+    }
+
+    private inner class Callback : MediaLibrarySession.Callback {
+        override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?) =
+            com.google.common.util.concurrent.Futures.immediateFuture(LibraryResult.ofItem(folder(Ids.ROOT, "NAS"),
+                LibraryParams.Builder().setExtras(Bundle().apply {
+                    putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED", true)
+                    putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT", 2) // cuadrícula
+                    putInt("android.media.browse.CONTENT_STYLE_PLAYABLE_HINT", 1)  // lista
+                }).build()))
+
+        override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
+            if (!Services.settings.isConfigured) return@future LibraryResult.ofError<ImmutableList<MediaItem>>(SessionError(SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED, "Abre la app en el móvil e inicia sesión"))
+            try { LibraryResult.ofItemList(ImmutableList.copyOf(children(parentId).pageOf(page, pageSize)), params) }
+            catch (e: Exception) { LibraryResult.ofError(SessionError(SessionError.ERROR_UNKNOWN, e.message ?: "Error de conexión con el NAS")) }
+        }
+
+        override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
+            when {
+                mediaId == Ids.ROOT -> LibraryResult.ofItem(folder(Ids.ROOT, "NAS"), null)
+                mediaId.startsWith("album:") -> LibraryResult.ofItem(albumItem(Ids.parseAlbum(mediaId)), null)
+                else -> LibraryResult.ofError(SessionError.ERROR_NOT_SUPPORTED)
+            }
+        }
+
+        override fun onSearch(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, params: LibraryParams?): ListenableFuture<LibraryResult<Void>> = scope.future {
+            try { val n = searchItems(query).size; session.notifySearchResultChanged(browser, query, n, params); LibraryResult.ofVoid() }
+            catch (e: Exception) { LibraryResult.ofError(SessionError.ERROR_UNKNOWN) }
+        }
+
+        override fun onGetSearchResult(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
+            try { LibraryResult.ofItemList(ImmutableList.copyOf(searchItems(query).pageOf(page, pageSize)), params) }
+            catch (e: Exception) { LibraryResult.ofError(SessionError.ERROR_UNKNOWN) }
+        }
+
+        /** Resuelve lo que pide el controlador: canción suelta -> álbum completo, álbum/artista -> sus canciones, voz -> resultados de búsqueda. */
+        override fun onSetMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<MediaItemsWithStartPosition> = scope.future {
+            val first = mediaItems.getOrNull(startIndex.coerceAtLeast(0))
+            val query = first?.requestMetadata?.searchQuery
+            val id = first?.mediaId.orEmpty()
+            val start = if (startPositionMs == C.TIME_UNSET) 0L else startPositionMs
+            try {
+                when {
+                    id.startsWith(Ids.ENQUEUE) -> {
+                        val add = children(id.removePrefix(Ids.ENQUEUE)).filter { it.mediaId.startsWith("song:") }
+                        val p = mediaSession.player
+                        val existing = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
+                        if (existing.isEmpty()) MediaItemsWithStartPosition(add, 0, 0)
+                        else MediaItemsWithStartPosition(existing + add, p.currentMediaItemIndex, p.currentPosition)
+                    }
+                    mediaItems.size == 1 && id.startsWith("song:") && Ids.songAlbumId(id).startsWith("album:") -> {
+                        val a = Ids.parseAlbum(Ids.songAlbumId(id))
+                        val items = client.songs(a.name, a.artist).map(::songItem)
+                        val idx = items.indexOfFirst { Ids.songId(it.mediaId) == Ids.songId(id) }.coerceAtLeast(0)
+                        MediaItemsWithStartPosition(items, idx, start)
+                    }
+                    mediaItems.size == 1 && id.startsWith("album:") -> MediaItemsWithStartPosition(children(id).filter { it.mediaId.startsWith("song:") }, 0, 0)
+                    mediaItems.size == 1 && id.startsWith("artist:") ->
+                        MediaItemsWithStartPosition(children(id).filter { it.mediaId.startsWith("album:") }.flatMap { a -> children(a.mediaId).filter { it.mediaId.startsWith("song:") } }, 0, 0)
+                    !query.isNullOrBlank() && id.isEmpty() -> {
+                        val r = client.search(query)
+                        val songs = r.songs.map(::songItem).ifEmpty { r.albums.firstOrNull()?.let { a -> client.songs(a.name, a.artist).map(::songItem) } ?: emptyList() }
+                        MediaItemsWithStartPosition(songs, 0, 0)
+                    }
+                    else -> MediaItemsWithStartPosition(mediaItems.map(::refreshed), startIndex, startPositionMs)
+                }
+            } catch (e: Exception) { MediaItemsWithStartPosition(mediaItems.map(::refreshed), startIndex, startPositionMs) }
+        }
+
+        /** Añadir a la cola desde la app: canción, álbum o artista. */
+        override fun onAddMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>): ListenableFuture<MutableList<MediaItem>> = scope.future {
+            mediaItems.flatMap { i ->
+                try {
+                    when {
+                        i.mediaId.startsWith("album:") -> children(i.mediaId).filter { it.mediaId.startsWith("song:") }
+                        i.mediaId.startsWith("artist:") -> children(i.mediaId).flatMap { a -> children(a.mediaId).filter { it.mediaId.startsWith("song:") } }
+                        else -> listOf(refreshed(i))
+                    }
+                } catch (e: Exception) { listOf(refreshed(i)) }
+            }.toMutableList()
+        }
+
+        private fun refreshed(i: MediaItem) = if (i.mediaId.startsWith("song:")) i.buildUpon().setUri(client.streamUrl(Ids.songId(i.mediaId))).build() else i
+    }
+}
