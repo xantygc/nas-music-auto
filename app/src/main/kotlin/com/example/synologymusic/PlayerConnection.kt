@@ -4,6 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.MediaItem
@@ -21,6 +23,9 @@ object PlayerConnection : Player.Listener {
     var durationMs by mutableLongStateOf(0L); private set
     var error by mutableStateOf<String?>(null); private set
     var radio by mutableStateOf(false); private set
+    /** Cola de reproducción actual y posición de la canción que suena. */
+    val queue = mutableStateListOf<MediaItem>()
+    var queueIndex by mutableIntStateOf(0); private set
 
     fun connect(ctx: Context) {
         if (controller != null) return
@@ -33,8 +38,14 @@ object PlayerConnection : Player.Listener {
         }, MoreExecutors.directExecutor())
     }
 
-    private fun refresh(c: Player) { current = c.currentMediaItem; isPlaying = c.isPlaying; durationMs = c.duration.coerceAtLeast(0) }
-    override fun onEvents(player: Player, events: Player.Events) = refresh(player)
+    private fun refresh(c: Player, timeline: Boolean = true) {
+        current = c.currentMediaItem; isPlaying = c.isPlaying; durationMs = c.duration.coerceAtLeast(0)
+        queueIndex = c.currentMediaItemIndex
+        if (timeline) { queue.clear(); for (i in 0 until c.mediaItemCount) queue.add(c.getMediaItemAt(i)) }
+    }
+    override fun onEvents(player: Player, events: Player.Events) = refresh(player, events.contains(Player.EVENT_TIMELINE_CHANGED))
+    fun skipTo(i: Int) { controller?.let { it.seekToDefaultPosition(i); it.play() } }
+    fun removeFromQueue(i: Int) { controller?.removeMediaItem(i) }
     override fun onPlayerError(e: androidx.media3.common.PlaybackException) { error = "No se pudo reproducir (${e.errorCodeName})" }
     fun clearError() { error = null }
 

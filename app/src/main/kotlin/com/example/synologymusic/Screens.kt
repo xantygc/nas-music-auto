@@ -443,6 +443,9 @@ private fun FullPlayer(onClose: () -> Unit) {
     var dragging by remember { mutableStateOf(false) }
     LaunchedEffect(PlayerConnection.isPlaying, dragging) { while (!dragging) { pos = PlayerConnection.positionMs; delay(500) } }
     val dur = PlayerConnection.durationMs
+    var showQueue by remember { mutableStateOf(false) }
+    BackHandler(enabled = showQueue) { showQueue = false }
+    if (showQueue) { QueuePanel { showQueue = false }; return }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth()) { IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Cerrar", Modifier.size(32.dp)) } }
         Spacer(Modifier.weight(1f))
@@ -462,10 +465,44 @@ private fun FullPlayer(onClose: () -> Unit) {
             IconButton(PlayerConnection::next) { Icon(Icons.Filled.SkipNext, "Siguiente", Modifier.size(40.dp)) }
         }
         Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AssistChip({ showQueue = true }, { Text("Cola (${PlayerConnection.queue.size})") }, leadingIcon = { Icon(Icons.Filled.QueueMusic, null, Modifier.size(18.dp)) })
         FilterChip(PlayerConnection.radio, { PlayerConnection.toggleRadio() }, { Text(if (PlayerConnection.radio) "Radio activada: estilo similar" else "Radio por estilo") },
             leadingIcon = { Icon(Icons.Filled.Radio, null, Modifier.size(18.dp)) })
+        }
         PlayerConnection.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp)) }
         Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun QueuePanel(onBack: () -> Unit) {
+    val q = PlayerConnection.queue
+    val cur = PlayerConnection.queueIndex
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(Unit) { if (cur in q.indices) state.scrollToItem((cur - 1).coerceAtLeast(0)) }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+            Text("En cola (${q.size})", style = MaterialTheme.typography.titleLarge)
+        }
+        if (q.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Text("La cola está vacía", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        else LazyColumn(Modifier.fillMaxSize(), state) {
+            items(q.size, key = { it }) { i ->
+                val m = q[i].mediaMetadata
+                val active = i == cur
+                Row(Modifier.fillMaxWidth().clickable { PlayerConnection.skipTo(i) }.padding(start = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Cover(artOf(m) ?: "", 48.dp); Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(m.title?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground)
+                        Text(listOfNotNull(m.artist, m.albumTitle).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (active) Icon(Icons.Filled.GraphicEq, "Sonando", tint = MaterialTheme.colorScheme.primary)
+                    IconButton({ PlayerConnection.removeFromQueue(i) }) { Icon(Icons.Filled.Close, "Quitar de la cola") }
+                }
+            }
+        }
     }
 }
 
