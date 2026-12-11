@@ -27,6 +27,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -206,10 +211,65 @@ private fun Cover(url: Any, size: Dp, shape: androidx.compose.ui.graphics.Shape 
     CoverImage(url, modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant))
 }
 
+/** Inicial para agrupar: primera letra sin acento en mayúscula; números y símbolos van a «#». */
+private fun initialOf(name: String): String {
+    val c = java.text.Normalizer.normalize(name.trim(), java.text.Normalizer.Form.NFD).firstOrNull()
+    return if (c != null && c.isLetter()) c.uppercaseChar().toString() else "#"
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ArtistList(genre: String?, onClick: (Artist) -> Unit) = Loadable("artists:$genre", { client.artists(genre) }) { list ->
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(list, key = { it.name }) { a -> ArtistRow(a, onClick) }
+    val groups = remember(list) { list.groupBy { initialOf(it.name) }.toSortedMap(compareBy { if (it == "#") "\uFFFF" else it }) }
+    val letters = groups.keys.toList()
+    // posición de la cabecera de cada letra dentro del LazyColumn (cabecera + artistas)
+    val positions = remember(groups) { var pos = 0; groups.entries.associate { (l, a) -> l to pos.also { pos += 1 + a.size } } }
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var active by remember { mutableStateOf<String?>(null) }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(end = 28.dp)) {
+            groups.forEach { (letter, artists) ->
+                stickyHeader(key = "h$letter") {
+                    Text(letter, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp, vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                }
+                items(artists, key = { it.name }) { a -> ArtistRow(a, onClick) }
+            }
+        }
+        AlphabetBar(letters, Modifier.align(Alignment.CenterEnd), onActive = { active = it }) { l ->
+            positions[l]?.let { scope.launch { state.scrollToItem(it) } }
+        }
+        active?.let { l ->
+            Box(Modifier.align(Alignment.Center).size(88.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant), Alignment.Center) {
+                Text(l, style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+/** Barra lateral de iniciales: toca o arrastra para saltar a una letra. */
+@Composable
+private fun AlphabetBar(letters: List<String>, modifier: Modifier, onActive: (String?) -> Unit, onSelect: (String) -> Unit) {
+    var heightPx by remember { mutableIntStateOf(1) }
+    fun pick(y: Float) {
+        if (letters.isEmpty()) return
+        val l = letters[(y / heightPx * letters.size).toInt().coerceIn(0, letters.lastIndex)]
+        onActive(l); onSelect(l)
+    }
+    Column(modifier.fillMaxHeight().padding(vertical = 8.dp).width(28.dp)
+        .onSizeChanged { heightPx = it.height.coerceAtLeast(1) }
+        .pointerInput(letters) {
+            awaitEachGesture {
+                val down = awaitFirstDown(); pick(down.position.y)
+                do {
+                    val ev = awaitPointerEvent()
+                    ev.changes.firstOrNull()?.let { pick(it.position.y); it.consume() }
+                } while (ev.changes.any { it.pressed })
+                onActive(null)
+            }
+        }, verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
+        letters.forEach { Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary) }
     }
 }
 
