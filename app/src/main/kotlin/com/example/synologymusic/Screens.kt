@@ -139,7 +139,7 @@ fun MainScreen(onLogout: () -> Unit) {
         Scaffold(containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(title = { Text(when (top) { is Route.ArtistR -> top.name; is Route.AlbumR -> top.album.name; is Route.GenreR -> top.name
-                    null -> listOf("Artistas", "Álbumes", "Estilos", "Buscar")[tab] }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    null -> listOf("Artistas", "Álbumes", "Canciones", "Estilos", "Buscar")[tab] }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { if (top != null) IconButton({ stack.removeLast() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") } },
                     actions = { if (top == null) IconButton(onLogout) { Icon(Icons.AutoMirrored.Filled.Logout, "Cerrar sesión") } },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
@@ -148,7 +148,7 @@ fun MainScreen(onLogout: () -> Unit) {
                 Column {
                     if (PlayerConnection.current != null) MiniPlayer(onOpen = { showPlayer = true })
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        listOf(Icons.Filled.Person to "Artistas", Icons.Filled.Album to "Álbumes", Icons.Filled.Category to "Estilos", Icons.Filled.Search to "Buscar").forEachIndexed { i, (ic, label) ->
+                        listOf(Icons.Filled.Person to "Artistas", Icons.Filled.Album to "Álbumes", Icons.Filled.MusicNote to "Canciones", Icons.Filled.Category to "Estilos", Icons.Filled.Search to "Buscar").forEachIndexed { i, (ic, label) ->
                             NavigationBarItem(selected = tab == i, onClick = { tab = i; stack.clear() }, icon = { Icon(ic, label) }, label = { Text(label) })
                         }
                     }
@@ -162,7 +162,8 @@ fun MainScreen(onLogout: () -> Unit) {
                     null -> when (tab) {
                         0 -> Column { GenreFilter(genre) { genre = it }; ArtistList(genre) { stack += Route.ArtistR(it.name) } }
                         1 -> Column { GenreFilter(genre) { genre = it }; AlbumsTab(genre) { stack += Route.AlbumR(it) } }
-                        2 -> GenreList { stack += Route.GenreR(it) }
+                        2 -> Column { GenreFilter(genre) { genre = it }; SongsTab(genre) }
+                        3 -> GenreList { stack += Route.GenreR(it) }
                         else -> SearchTab(onArtist = { stack += Route.ArtistR(it.name) }, onAlbum = { stack += Route.AlbumR(it) })
                     }
                 }
@@ -227,6 +228,53 @@ private fun AlbumGridContent(list: List<Album>, onClick: (Album) -> Unit) {
     else LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         items(list, key = { it.artist + "|" + it.name }) { a -> AlbumCard(a, onClick) }
+    }
+}
+
+/** Listado completo de canciones, cargado por páginas de 200 al llegar al final. */
+@Composable
+private fun SongsTab(genre: String?) {
+    val items = remember(genre) { mutableStateListOf<Song>() }
+    var total by remember(genre) { mutableIntStateOf(-1) }
+    var loading by remember(genre) { mutableStateOf(false) }
+    var error by remember(genre) { mutableStateOf<String?>(null) }
+    var done by remember(genre) { mutableStateOf(false) }
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    fun loadMore() {
+        if (loading || done) return
+        loading = true; error = null
+        scope.launch {
+            attempt { client.songsPage(items.size, 200, genre) }.fold({ (l, t) ->
+                items.addAll(l); if (t >= 0) total = t
+                if (l.size < 200 || (total >= 0 && items.size >= total)) done = true
+            }, { error = it.message ?: "Error al cargar las canciones" })
+            loading = false
+        }
+    }
+    LaunchedEffect(genre) { loadMore() }
+    val nearEnd by remember { derivedStateOf { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= items.size - 20 } }
+    LaunchedEffect(nearEnd, items.size) { if (nearEnd) loadMore() }
+    LazyColumn(Modifier.fillMaxSize(), state) {
+        item { Text(if (total >= 0) "$total canciones" else if (done) "${items.size} canciones" else "Canciones", Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        items(items.size) { i ->
+            val s = items[i]
+            Row(Modifier.fillMaxWidth().clickable { PlayerConnection.play(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) }.padding(start = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(client.songCoverUrl(s.id), 48.dp); Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOf(s.artist, s.album).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                QueueMenu({ PlayerConnection.enqueue(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id), next = true) },
+                    { PlayerConnection.enqueue(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) },
+                    { PlayerConnection.startRadio(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) })
+            }
+        }
+        if (loading) item { Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) } }
+        error?.let { e -> item { Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(e, color = MaterialTheme.colorScheme.error); Button({ loadMore() }) { Text("Reintentar") } } } }
+        if (!loading && error == null && items.isEmpty()) item { Text("No hay canciones", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 

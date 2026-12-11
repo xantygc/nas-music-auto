@@ -166,6 +166,16 @@ class SynologyClient(private val settings: Settings) {
         mapOf("library" to "all", "album" to album, "album_artist" to albumArtist, "additional" to "song_tag,song_audio"), ::songOf)
         .sortedWith(compareBy({ it.disc }, { it.track }))
 
+    /** Una página del listado completo de canciones, ordenadas por título; devuelve también el total si el NAS lo informa. */
+    suspend fun songsPage(offset: Int, limit: Int, genre: String? = null): Pair<List<Song>, Int> {
+        if (settings.demo) { val all = DemoData.allSongs(genre); return all.drop(offset).take(limit) to all.size }
+        val d = call("song.cgi", "SYNO.AudioStation.Song", 3, "list", buildMap {
+            put("library", "all"); put("sort_by", "title"); put("sort_direction", "ASC"); put("additional", "song_tag,song_audio")
+            put("offset", "$offset"); put("limit", "$limit"); if (genre != null) put("genre", genre) })
+        val arr = d.optJSONArray("songs")
+        return (arr?.let { a -> (0 until a.length()).map { songOf(a.getJSONObject(it)) } } ?: emptyList()) to d.optInt("total", -1)
+    }
+
     suspend fun search(keyword: String): SearchResult {
         if (settings.demo) return DemoData.search(keyword)
         val d = call("search.cgi", "SYNO.AudioStation.Search", 1, "list", mapOf(

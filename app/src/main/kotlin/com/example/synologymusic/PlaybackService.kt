@@ -33,7 +33,7 @@ import androidx.media3.session.SessionResult
 /** Identificadores del árbol de contenido: root, artists, albums, artist:<n>, album:<artista>|<álbum>, song:<id>@<álbum>. */
 object Ids {
     const val ENQUEUE = "enqueue:"; const val SHUFFLE = "shuffle:"; const val RADIO = "radio:"; const val CMD_RADIO = "com.nasmusicauto.app.TOGGLE_RADIO"
-    const val ROOT = "root"; const val ARTISTS = "artists"; const val ALBUMS = "albums"; const val GENRES = "genres"
+    const val ROOT = "root"; const val ARTISTS = "artists"; const val ALBUMS = "albums"; const val SONGS = "songs"; const val GENRES = "genres"
     fun genre(name: String) = "genre:" + Uri.encode(name)
     fun artist(name: String) = "artist:" + Uri.encode(name)
     fun album(a: Album) = "album:" + Uri.encode(a.artist) + "|" + Uri.encode(a.name)
@@ -169,7 +169,7 @@ class PlaybackService : MediaLibraryService() {
     private fun <T> List<T>.pageOf(page: Int, size: Int) = drop(page * size).take(size)
 
     private suspend fun children(parentId: String): List<MediaItem> = when {
-        parentId == Ids.ROOT -> listOf(folder(Ids.ARTISTS, "Artistas"), folder(Ids.ALBUMS, "Álbumes"), folder(Ids.GENRES, "Géneros"))
+        parentId == Ids.ROOT -> listOf(folder(Ids.ARTISTS, "Artistas"), folder(Ids.ALBUMS, "Álbumes"), folder(Ids.SONGS, "Canciones"), folder(Ids.GENRES, "Géneros"))
         parentId == Ids.ARTISTS -> client.artists().map(::artistItem)
         parentId == Ids.ALBUMS -> client.albums().map(::albumItem)
         parentId == Ids.GENRES -> client.genres().map { folder(Ids.genre(it), it) }
@@ -205,7 +205,10 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
             if (!Services.settings.isConfigured) return@future LibraryResult.ofError<ImmutableList<MediaItem>>(SessionError(SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED, "Abre la app en el móvil e inicia sesión"))
-            try { LibraryResult.ofItemList(ImmutableList.copyOf(children(parentId).pageOf(page, pageSize)), params) }
+            try {
+                if (parentId == Ids.SONGS) return@future LibraryResult.ofItemList(ImmutableList.copyOf(client.songsPage(page * pageSize, pageSize).first.map(::songItem)), params)
+                LibraryResult.ofItemList(ImmutableList.copyOf(children(parentId).pageOf(page, pageSize)), params)
+            }
             catch (e: Exception) { LibraryResult.ofError(SessionError(SessionError.ERROR_UNKNOWN, e.message ?: "Error de conexión con el NAS")) }
         }
 

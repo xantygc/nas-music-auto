@@ -21,6 +21,7 @@ object DemoData {
     fun genres() = data.map { it.genre }.distinct().sorted()
     fun artists(genre: String?) = data.filter { genre == null || it.genre == genre }.map { Artist(it.album.artist) }.distinct()
     fun albums(artist: String?, genre: String?) = data.filter { (artist == null || it.album.artist == artist) && (genre == null || it.genre == genre) }.map { it.album }
+    fun allSongs(genre: String?) = data.filter { genre == null || it.genre == genre }.flatMap { d -> d.songs.map { it.copy(genre = d.genre) } }.sortedBy { it.title }
     fun songs(album: String, artist: String) = data.firstOrNull { it.album.name == album && it.album.artist == artist }?.let { d -> d.songs.map { it.copy(genre = d.genre) } }.orEmpty()
     fun search(q: String): SearchResult {
         val k = q.trim().lowercase()
