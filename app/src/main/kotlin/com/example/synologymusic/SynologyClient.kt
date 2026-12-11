@@ -16,7 +16,7 @@ data class Artist(val name: String)
 data class Album(val name: String, val artist: String, val year: Int = 0)
 data class Song(
     val id: String, val title: String, val artist: String, val album: String,
-    val albumArtist: String, val track: Int, val disc: Int, val durationMs: Long,
+    val albumArtist: String, val track: Int, val disc: Int, val durationMs: Long, val genre: String = "",
 )
 data class SearchResult(val artists: List<Artist>, val albums: List<Album>, val songs: List<Song>)
 
@@ -149,6 +149,7 @@ class SynologyClient(private val settings: Settings) {
             track = tag?.optInt("track") ?: 0,
             disc = tag?.optInt("disc") ?: 0,
             durationMs = (audio?.optLong("duration") ?: 0L) * 1000,
+            genre = tag?.optString("genre").orEmpty(),
         )
     }
 

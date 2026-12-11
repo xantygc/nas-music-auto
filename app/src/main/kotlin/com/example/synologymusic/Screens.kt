@@ -53,13 +53,14 @@ private inline fun <T> attempt(block: () -> T): Result<T> = try { Result.success
     catch (e: Throwable) { Result.failure(e) }
 
 @Composable
-private fun QueueMenu(onNext: () -> Unit, onAdd: () -> Unit) {
+private fun QueueMenu(onNext: () -> Unit, onAdd: () -> Unit, onRadio: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     Box {
         IconButton({ open = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem({ Text("Reproducir a continuación") }, { open = false; onNext(); android.widget.Toast.makeText(ctx, "Se reproducirá a continuación", android.widget.Toast.LENGTH_SHORT).show() })
+            if (onRadio != null) DropdownMenuItem({ Text("Iniciar radio desde esta canción") }, { open = false; onRadio() })
             DropdownMenuItem({ Text("Añadir a la cola") }, { open = false; onAdd(); android.widget.Toast.makeText(ctx, "Añadido a la cola", android.widget.Toast.LENGTH_SHORT).show() })
         }
     }
@@ -120,6 +121,7 @@ fun LoginScreen(onDone: () -> Unit) {
 private sealed interface Route {
     data class ArtistR(val name: String) : Route
     data class AlbumR(val album: Album) : Route
+    data class GenreR(val name: String) : Route
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -136,8 +138,8 @@ fun MainScreen(onLogout: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Scaffold(containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                TopAppBar(title = { Text(when (top) { is Route.ArtistR -> top.name; is Route.AlbumR -> top.album.name
-                    null -> listOf("Artistas", "Álbumes", "Buscar")[tab] }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                TopAppBar(title = { Text(when (top) { is Route.ArtistR -> top.name; is Route.AlbumR -> top.album.name; is Route.GenreR -> top.name
+                    null -> listOf("Artistas", "Álbumes", "Estilos", "Buscar")[tab] }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { if (top != null) IconButton({ stack.removeLast() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") } },
                     actions = { if (top == null) IconButton(onLogout) { Icon(Icons.AutoMirrored.Filled.Logout, "Cerrar sesión") } },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
@@ -146,7 +148,7 @@ fun MainScreen(onLogout: () -> Unit) {
                 Column {
                     if (PlayerConnection.current != null) MiniPlayer(onOpen = { showPlayer = true })
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        listOf(Icons.Filled.Person to "Artistas", Icons.Filled.Album to "Álbumes", Icons.Filled.Search to "Buscar").forEachIndexed { i, (ic, label) ->
+                        listOf(Icons.Filled.Person to "Artistas", Icons.Filled.Album to "Álbumes", Icons.Filled.Category to "Estilos", Icons.Filled.Search to "Buscar").forEachIndexed { i, (ic, label) ->
                             NavigationBarItem(selected = tab == i, onClick = { tab = i; stack.clear() }, icon = { Icon(ic, label) }, label = { Text(label) })
                         }
                     }
@@ -156,9 +158,11 @@ fun MainScreen(onLogout: () -> Unit) {
                 when (val r = top) {
                     is Route.ArtistR -> AlbumGrid(load = { client.albums(r.name) }, key = r.name) { stack += Route.AlbumR(it) }
                     is Route.AlbumR -> AlbumScreen(r.album)
+                    is Route.GenreR -> GenreScreen(r.name) { stack += Route.AlbumR(it) }
                     null -> when (tab) {
                         0 -> Column { GenreFilter(genre) { genre = it }; ArtistList(genre) { stack += Route.ArtistR(it.name) } }
                         1 -> Column { GenreFilter(genre) { genre = it }; AlbumsTab(genre) { stack += Route.AlbumR(it) } }
+                        2 -> GenreList { stack += Route.GenreR(it) }
                         else -> SearchTab(onArtist = { stack += Route.ArtistR(it.name) }, onAlbum = { stack += Route.AlbumR(it) })
                     }
                 }
@@ -223,6 +227,43 @@ private fun AlbumGridContent(list: List<Album>, onClick: (Album) -> Unit) {
     else LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         items(list, key = { it.artist + "|" + it.name }) { a -> AlbumCard(a, onClick) }
+    }
+}
+
+@Composable
+private fun GenreList(onClick: (String) -> Unit) = Loadable("genres", { client.genres() }) { list ->
+    if (list.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Tu biblioteca no tiene estilos definidos", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    else LazyColumn(Modifier.fillMaxSize()) {
+        items(list, key = { it }) { g ->
+            val count by produceState<Int?>(null, g) { value = attempt { client.albums(genre = g).size }.getOrNull() }
+            Row(Modifier.fillMaxWidth().clickable { onClick(g) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Category, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(g, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(count?.let { "$it álbumes" } ?: "…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenreScreen(genre: String, onAlbum: (Album) -> Unit) = Loadable("genre-screen:$genre", {
+    client.albums(genre = genre) to client.albums().size
+}) { (list, total) ->
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Column(Modifier.fillMaxSize()) {
+        if (total == list.size && total > 1)
+            Text("Aviso: el NAS parece ignorar el filtro de estilo (devuelve todos los álbumes).", Modifier.padding(12.dp, 4.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ PlayerConnection.play(Ids.SHUFFLE + Ids.genre(genre), genre, "Aleatorio", null) }, shape = CircleShape, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Aleatorio")
+            }
+            OutlinedButton({ PlayerConnection.enqueue(Ids.genre(genre), genre, "Estilo", null); android.widget.Toast.makeText(ctx, "Estilo añadido a la cola", android.widget.Toast.LENGTH_SHORT).show() },
+                shape = CircleShape, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.QueueMusic, null); Spacer(Modifier.width(6.dp)); Text("A la cola") }
+        }
+        AlbumGridContent(list, onAlbum)
     }
 }
 
@@ -295,7 +336,8 @@ private fun SongRow(s: Song, n: Int, onClick: () -> Unit) = Row(Modifier.fillMax
     }
     if (s.durationMs > 0) Text(fmt(s.durationMs), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     QueueMenu({ PlayerConnection.enqueue(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id), next = true) },
-        { PlayerConnection.enqueue(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) })
+        { PlayerConnection.enqueue(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) },
+        { PlayerConnection.startRadio(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) })
 }
 
 @Composable
@@ -371,6 +413,9 @@ private fun FullPlayer(onClose: () -> Unit) {
             FilledIconButton(PlayerConnection::toggle, Modifier.size(72.dp)) { Icon(if (PlayerConnection.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Reproducir/pausar", Modifier.size(40.dp)) }
             IconButton(PlayerConnection::next) { Icon(Icons.Filled.SkipNext, "Siguiente", Modifier.size(40.dp)) }
         }
+        Spacer(Modifier.height(8.dp))
+        FilterChip(PlayerConnection.radio, { PlayerConnection.toggleRadio() }, { Text(if (PlayerConnection.radio) "Radio activada: estilo similar" else "Radio por estilo") },
+            leadingIcon = { Icon(Icons.Filled.Radio, null, Modifier.size(18.dp)) })
         PlayerConnection.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp)) }
         Spacer(Modifier.weight(1f))
     }

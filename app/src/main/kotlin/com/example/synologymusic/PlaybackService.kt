@@ -23,10 +23,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.media3.common.Player
+import androidx.media3.session.CommandButton
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 
 /** Identificadores del árbol de contenido: root, artists, albums, artist:<n>, album:<artista>|<álbum>, song:<id>@<álbum>. */
 object Ids {
-    const val ENQUEUE = "enqueue:"
+    const val ENQUEUE = "enqueue:"; const val SHUFFLE = "shuffle:"; const val RADIO = "radio:"; const val CMD_RADIO = "com.nasmusicauto.app.TOGGLE_RADIO"
     const val ROOT = "root"; const val ARTISTS = "artists"; const val ALBUMS = "albums"; const val GENRES = "genres"
     fun genre(name: String) = "genre:" + Uri.encode(name)
     fun artist(name: String) = "artist:" + Uri.encode(name)
@@ -42,6 +48,54 @@ class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val client get() = Services.client
 
+    // ---- Modo radio: la siguiente canción se elige por estilo similar ----
+    private var radio = false
+    private var topping = false
+    private val recent = ArrayDeque<String>()
+
+    private fun radioButton() = CommandButton.Builder(CommandButton.ICON_SHUFFLE_ON)
+        .setDisplayName(if (radio) "Radio: activada" else "Radio: desactivada")
+        .setSessionCommand(SessionCommand(Ids.CMD_RADIO, Bundle.EMPTY)).build()
+
+    private fun setRadio(on: Boolean) {
+        radio = on
+        session?.setSessionExtras(Bundle().apply { putBoolean("radio", on) })
+        session?.setMediaButtonPreferences(ImmutableList.of(radioButton()))
+        if (on) topUp()
+    }
+
+    /** Si quedan menos de 2 canciones en la cola, añade 3 más del mismo estilo que la actual. */
+    private fun topUp() {
+        scope.launch(Dispatchers.Main) {
+            if (topping || !radio) return@launch
+            val p = session?.player ?: return@launch
+            val cur = p.currentMediaItem ?: return@launch
+            if (p.mediaItemCount - p.currentMediaItemIndex - 1 >= 2) return@launch
+            topping = true
+            try {
+                val next = withContext(Dispatchers.IO) { nextRadioSongs(cur, 3) }
+                if (radio) p.addMediaItems(next)
+            } catch (_: Exception) { } finally { topping = false }
+        }
+    }
+
+    /**
+     * Criterio de «similar»: mismo estilo (género) que la canción actual, tomando álbumes de ese estilo al azar;
+     * se evitan las últimas 100 canciones y se prefieren artistas distintos a los recientes.
+     * Si la canción no tiene género, se usan otras canciones del mismo artista.
+     */
+    private suspend fun nextRadioSongs(cur: MediaItem, n: Int): List<MediaItem> {
+        val genre = cur.mediaMetadata.extras?.getString("genre").orEmpty()
+        val artist = cur.mediaMetadata.artist?.toString().orEmpty()
+        val albums = if (genre.isNotEmpty()) client.albums(genre = genre) else client.albums(artist = artist.ifEmpty { null })
+        val songs = albums.shuffled().take(6).flatMap { client.songs(it.name, it.artist) }
+        val curId = Ids.songId(cur.mediaId)
+        val pool = songs.filter { it.id != curId && it.id !in recent }.shuffled()
+        val lastArtists = recent.takeLast(3).toSet()
+        val ordered = pool.filter { it.artist !in lastArtists && it.artist != artist } + pool.filter { it.artist in lastArtists || it.artist == artist }
+        return ordered.take(n).map(::songItem)
+    }
+
     override fun onCreate() {
         super.onCreate()
         Services.init(this)
@@ -52,7 +106,15 @@ class PlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaLibrarySession.Builder(this, player, Callback()).setSessionActivity(open).build()
+        session = MediaLibrarySession.Builder(this, player, Callback()).setSessionActivity(open)
+            .setMediaButtonPreferences(ImmutableList.of(radioButton())).build()
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                mediaItem?.let { recent.addLast(Ids.songId(it.mediaId)); while (recent.size > 100) recent.removeFirst() }
+                if (radio) topUp()
+            }
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { if (radio) topUp() }
+        })
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
@@ -73,10 +135,22 @@ class PlaybackService : MediaLibraryService() {
         .setUri(client.streamUrl(s.id))
         .setMediaMetadata(MediaMetadata.Builder().setTitle(s.title).setArtist(s.artist).setAlbumTitle(s.album).setAlbumArtist(s.albumArtist)
             .setTrackNumber(s.track.takeIf { it > 0 }).art(client.songCoverUrl(s.id))
+            .setExtras(Bundle().apply { putString("genre", s.genre) })
             .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
 
     private fun enqueueItem(albumId: String) = MediaItem.Builder().setMediaId(Ids.ENQUEUE + albumId)
         .setMediaMetadata(MediaMetadata.Builder().setTitle("＋ Añadir álbum a la cola").setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
+
+    private fun shuffleItem(targetId: String) = MediaItem.Builder().setMediaId(Ids.SHUFFLE + targetId)
+        .setMediaMetadata(MediaMetadata.Builder().setTitle("🔀 Reproducir en aleatorio").setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
+
+    /** Canciones de un álbum, artista o estilo (máx. 500 para estilos grandes). */
+    private suspend fun songsFor(id: String): List<MediaItem> = when {
+        id.startsWith("album:") -> children(id).filter { it.mediaId.startsWith("song:") }
+        id.startsWith("artist:") || id.startsWith("genre:") ->
+            children(id).filter { it.mediaId.startsWith("album:") }.flatMap { a -> songsFor(a.mediaId) }.take(500)
+        else -> emptyList()
+    }
 
     private fun albumItem(a: Album) = folder(Ids.album(a), a.name, a.artist, client.albumCoverUrl(a.name, a.artist), MediaMetadata.MEDIA_TYPE_ALBUM)
     private fun artistItem(a: Artist) = folder(Ids.artist(a.name), a.name, null, client.artistCoverUrl(a.name), MediaMetadata.MEDIA_TYPE_ARTIST)
@@ -99,7 +173,7 @@ class PlaybackService : MediaLibraryService() {
         parentId == Ids.ARTISTS -> client.artists().map(::artistItem)
         parentId == Ids.ALBUMS -> client.albums().map(::albumItem)
         parentId == Ids.GENRES -> client.genres().map { folder(Ids.genre(it), it) }
-        parentId.startsWith("genre:") -> client.albums(genre = Uri.decode(parentId.removePrefix("genre:"))).map(::albumItem)
+        parentId.startsWith("genre:") -> listOf(shuffleItem(parentId)) + client.albums(genre = Uri.decode(parentId.removePrefix("genre:"))).map(::albumItem)
         parentId.startsWith("artist:") -> client.albums(Uri.decode(parentId.removePrefix("artist:"))).map(::albumItem)
         parentId.startsWith("album:") -> listOf(enqueueItem(parentId)) + Ids.parseAlbum(parentId).let { client.songs(it.name, it.artist) }.map(::songItem)
         else -> emptyList()
@@ -110,6 +184,17 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class Callback : MediaLibrarySession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(SessionCommand(Ids.CMD_RADIO, Bundle.EMPTY)).build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(cmds)
+                .setMediaButtonPreferences(ImmutableList.of(radioButton())).build()
+        }
+
+        override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
+            if (customCommand.customAction == Ids.CMD_RADIO) setRadio(!radio)
+            return com.google.common.util.concurrent.Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?) =
             com.google.common.util.concurrent.Futures.immediateFuture(LibraryResult.ofItem(folder(Ids.ROOT, "NAS"),
                 LibraryParams.Builder().setExtras(Bundle().apply {
@@ -148,10 +233,11 @@ class PlaybackService : MediaLibraryService() {
             val query = first?.requestMetadata?.searchQuery
             val id = first?.mediaId.orEmpty()
             val start = if (startPositionMs == C.TIME_UNSET) 0L else startPositionMs
+            if (!id.startsWith(Ids.RADIO) && !id.startsWith(Ids.ENQUEUE) && radio) setRadio(false)
             try {
                 when {
                     id.startsWith(Ids.ENQUEUE) -> {
-                        val add = children(id.removePrefix(Ids.ENQUEUE)).filter { it.mediaId.startsWith("song:") }
+                        val add = songsFor(id.removePrefix(Ids.ENQUEUE))
                         val p = mediaSession.player
                         val existing = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
                         if (existing.isEmpty()) MediaItemsWithStartPosition(add, 0, 0)
@@ -163,6 +249,15 @@ class PlaybackService : MediaLibraryService() {
                         val idx = items.indexOfFirst { Ids.songId(it.mediaId) == Ids.songId(id) }.coerceAtLeast(0)
                         MediaItemsWithStartPosition(items, idx, start)
                     }
+                    id.startsWith(Ids.RADIO) -> {
+                        val songId = id.removePrefix(Ids.RADIO)
+                        val a = Ids.parseAlbum(Ids.songAlbumId(songId))
+                        val seed = client.songs(a.name, a.artist).firstOrNull { it.id == Ids.songId(songId) }?.let(::songItem)
+                        setRadio(true)
+                        MediaItemsWithStartPosition(listOfNotNull(seed), 0, 0)
+                    }
+                    id.startsWith(Ids.SHUFFLE) -> MediaItemsWithStartPosition(songsFor(id.removePrefix(Ids.SHUFFLE)).shuffled(), 0, 0)
+                    mediaItems.size == 1 && id.startsWith("genre:") -> MediaItemsWithStartPosition(songsFor(id), 0, 0)
                     mediaItems.size == 1 && id.startsWith("album:") -> MediaItemsWithStartPosition(children(id).filter { it.mediaId.startsWith("song:") }, 0, 0)
                     mediaItems.size == 1 && id.startsWith("artist:") ->
                         MediaItemsWithStartPosition(children(id).filter { it.mediaId.startsWith("album:") }.flatMap { a -> children(a.mediaId).filter { it.mediaId.startsWith("song:") } }, 0, 0)
@@ -181,6 +276,7 @@ class PlaybackService : MediaLibraryService() {
             mediaItems.flatMap { i ->
                 try {
                     when {
+                        i.mediaId.startsWith("genre:") -> songsFor(i.mediaId)
                         i.mediaId.startsWith("album:") -> children(i.mediaId).filter { it.mediaId.startsWith("song:") }
                         i.mediaId.startsWith("artist:") -> children(i.mediaId).flatMap { a -> children(a.mediaId).filter { it.mediaId.startsWith("song:") } }
                         else -> listOf(refreshed(i))

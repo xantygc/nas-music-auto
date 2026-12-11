@@ -20,11 +20,14 @@ object PlayerConnection : Player.Listener {
     var isPlaying by mutableStateOf(false); private set
     var durationMs by mutableLongStateOf(0L); private set
     var error by mutableStateOf<String?>(null); private set
+    var radio by mutableStateOf(false); private set
 
     fun connect(ctx: Context) {
         if (controller != null) return
         val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
-        val f = MediaController.Builder(ctx, token).buildAsync()
+        val f = MediaController.Builder(ctx, token).setListener(object : MediaController.Listener {
+            override fun onExtrasChanged(controller: MediaController, extras: android.os.Bundle) { radio = extras.getBoolean("radio") }
+        }).buildAsync()
         f.addListener({
             val c = f.get(); controller = c; c.addListener(this); refresh(c)
         }, MoreExecutors.directExecutor())
@@ -52,6 +55,10 @@ object PlayerConnection : Player.Listener {
         val item = MediaItem.Builder().setMediaId(mediaId).setMediaMetadata(md).build()
         if (next) c.addMediaItems(c.currentMediaItemIndex + 1, listOf(item)) else c.addMediaItems(listOf(item))
     }
+    fun toggleRadio() {
+        controller?.sendCustomCommand(androidx.media3.session.SessionCommand(Ids.CMD_RADIO, android.os.Bundle.EMPTY), android.os.Bundle.EMPTY)
+    }
+    fun startRadio(songMediaId: String, title: String, subtitle: String?, artwork: String?) = play(Ids.RADIO + songMediaId, title, subtitle, artwork)
     fun toggle() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNextMediaItem() }
     fun previous() { controller?.seekToPreviousMediaItem() }
