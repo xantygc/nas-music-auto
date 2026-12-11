@@ -224,17 +224,17 @@ private fun ArtistList(genre: String?, onClick: (Artist) -> Unit) = Loadable("ar
     val letters = groups.keys.toList()
     // posición de la cabecera de cada letra dentro del LazyColumn (cabecera + artistas)
     val positions = remember(groups) { var pos = 0; groups.entries.associate { (l, a) -> l to pos.also { pos += 1 + a.size } } }
-    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val scope = rememberCoroutineScope()
     var active by remember { mutableStateOf<String?>(null) }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(end = 28.dp)) {
+        LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), state, contentPadding = PaddingValues(start = 12.dp, end = 40.dp, top = 4.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             groups.forEach { (letter, artists) ->
-                stickyHeader(key = "h$letter") {
-                    Text(letter, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp, vertical = 4.dp),
-                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                item(key = "h$letter", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                    Text(letter, Modifier.fillMaxWidth().padding(vertical = 4.dp), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
                 }
-                items(artists, key = { it.name }) { a -> ArtistRow(a, onClick) }
+                items(artists, key = { it.name }) { a -> ArtistCard(a, onClick) }
             }
         }
         AlphabetBar(letters, Modifier.align(Alignment.CenterEnd), onActive = { active = it }) { l ->
@@ -271,6 +271,16 @@ private fun AlphabetBar(letters: List<String>, modifier: Modifier, onActive: (St
         }, verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
         letters.forEach { Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary) }
     }
+}
+
+@Composable
+private fun ArtistCard(a: Artist, onClick: (Artist) -> Unit) = Column(Modifier.clickable { onClick(a) }) {
+    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant), Alignment.Center) {
+        Icon(Icons.Filled.Person, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        CoverImage(client.artistCoverUrl(a.name), Modifier.fillMaxSize())
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(a.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
