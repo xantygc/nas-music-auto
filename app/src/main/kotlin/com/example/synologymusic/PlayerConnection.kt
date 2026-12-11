@@ -23,8 +23,9 @@ object PlayerConnection : Player.Listener {
     var durationMs by mutableLongStateOf(0L); private set
     var error by mutableStateOf<String?>(null); private set
     var radio by mutableStateOf(false); private set
-    /** Player.REPEAT_MODE_OFF / ALL / ONE */
-    var repeat by mutableIntStateOf(Player.REPEAT_MODE_OFF); private set
+    /** Repetir la canción actual una vez / repetir la lista: independientes. */
+    var repeatOnce by mutableStateOf(false); private set
+    var repeatList by mutableStateOf(false); private set
     var radioError by mutableStateOf<String?>(null); private set
     /** Cola de reproducción actual y posición de la canción que suena. */
     val queue = mutableStateListOf<MediaItem>()
@@ -34,7 +35,7 @@ object PlayerConnection : Player.Listener {
         if (controller != null) return
         val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
         val f = MediaController.Builder(ctx, token).setListener(object : MediaController.Listener {
-            override fun onExtrasChanged(controller: MediaController, extras: android.os.Bundle) { radio = extras.getBoolean("radio"); radioError = extras.getString("radio_error") }
+            override fun onExtrasChanged(controller: MediaController, extras: android.os.Bundle) { radio = extras.getBoolean("radio"); radioError = extras.getString("radio_error"); repeatOnce = extras.getBoolean("repeat_once"); repeatList = extras.getBoolean("repeat_list") }
         }).buildAsync()
         f.addListener({
             val c = f.get(); controller = c; c.addListener(this); refresh(c)
@@ -43,17 +44,13 @@ object PlayerConnection : Player.Listener {
 
     private fun refresh(c: Player, timeline: Boolean = true) {
         current = c.currentMediaItem; isPlaying = c.isPlaying; durationMs = c.duration.coerceAtLeast(0)
-        queueIndex = c.currentMediaItemIndex; repeat = c.repeatMode
+        queueIndex = c.currentMediaItemIndex
         if (timeline) { queue.clear(); for (i in 0 until c.mediaItemCount) queue.add(c.getMediaItemAt(i)) }
     }
     override fun onEvents(player: Player, events: Player.Events) = refresh(player, events.contains(Player.EVENT_TIMELINE_CHANGED))
-    /** Alterna: sin repetir -> repetir lista -> repetir canción. */
-    fun cycleRepeat() {
-        controller?.let {
-            it.repeatMode = when (it.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
-            repeat = it.repeatMode
-        }
-    }
+    private fun command(action: String) { controller?.sendCustomCommand(androidx.media3.session.SessionCommand(action, android.os.Bundle.EMPTY), android.os.Bundle.EMPTY) }
+    fun toggleRepeatOnce() = command(Ids.CMD_ONCE)
+    fun toggleRepeatList() = command(Ids.CMD_LIST)
     fun skipTo(i: Int) { controller?.let { it.seekToDefaultPosition(i); it.play() } }
     fun removeFromQueue(i: Int) { controller?.removeMediaItem(i) }
     override fun onPlayerError(e: androidx.media3.common.PlaybackException) { error = "No se pudo reproducir (${e.errorCodeName})" }

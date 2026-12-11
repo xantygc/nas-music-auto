@@ -32,7 +32,7 @@ import androidx.media3.session.SessionResult
 
 /** Identificadores del árbol de contenido: root, artists, albums, artist:<n>, album:<artista>|<álbum>, song:<id>@<álbum>. */
 object Ids {
-    const val ENQUEUE = "enqueue:"; const val SHUFFLE = "shuffle:"; const val RADIO = "radio:"; const val CMD_RADIO = "com.nasmusicauto.app.TOGGLE_RADIO"
+    const val ENQUEUE = "enqueue:"; const val SHUFFLE = "shuffle:"; const val RADIO = "radio:"; const val CMD_RADIO = "com.nasmusicauto.app.TOGGLE_RADIO"; const val CMD_ONCE = "com.nasmusicauto.app.TOGGLE_REPEAT_ONCE"; const val CMD_LIST = "com.nasmusicauto.app.TOGGLE_REPEAT_LIST"
     const val ROOT = "root"; const val ARTISTS = "artists"; const val ALBUMS = "albums"; const val SONGS = "songs"; const val GENRES = "genres"
     fun genre(name: String) = "genre:" + Uri.encode(name)
     fun artist(name: String) = "artist:" + Uri.encode(name)
@@ -53,16 +53,36 @@ class PlaybackService : MediaLibraryService() {
     private var topping = false
     private val recent = ArrayDeque<String>()
 
-    private fun radioButton() = CommandButton.Builder(CommandButton.ICON_SHUFFLE_ON)
-        .setDisplayName(if (radio) "Radio: activada" else "Radio: desactivada")
-        .setSessionCommand(SessionCommand(Ids.CMD_RADIO, Bundle.EMPTY)).build()
+    private var radioError: String? = null
+    /** Repetir la canción actual una sola vez (se reproduce dos veces) y repetir la lista entera: independientes. */
+    private var songOnce = false
+    private var listRepeat = false
+
+    private fun button(icon: Int, name: String, cmd: String) =
+        CommandButton.Builder(icon).setDisplayName(name).setSessionCommand(SessionCommand(cmd, Bundle.EMPTY)).build()
+    private fun radioButton() = button(CommandButton.ICON_SHUFFLE_ON, if (radio) "Radio: activada" else "Radio: desactivada", Ids.CMD_RADIO)
+    private fun buttons() = ImmutableList.of(radioButton(),
+        button(CommandButton.ICON_REPEAT_ONE, if (songOnce) "Repetir canción: sí" else "Repetir canción: no", Ids.CMD_ONCE),
+        button(CommandButton.ICON_REPEAT_ALL, if (listRepeat) "Repetir lista: sí" else "Repetir lista: no", Ids.CMD_LIST))
+
+    private fun applyRepeat() {
+        session?.player?.repeatMode = if (songOnce) Player.REPEAT_MODE_ONE else if (listRepeat) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+    }
+
+    /** Publica el estado (radio y repetición) para la app y para los botones de Android Auto. */
+    private fun publishState() {
+        session?.setSessionExtras(Bundle().apply {
+            putBoolean("radio", radio); radioError?.let { putString("radio_error", it) }
+            putBoolean("repeat_once", songOnce); putBoolean("repeat_list", listRepeat)
+        })
+        session?.setMediaButtonPreferences(buttons())
+    }
 
     private var lastItem: MediaItem? = null
 
     private fun setRadio(on: Boolean, error: String? = null) {
-        radio = on
-        session?.setSessionExtras(Bundle().apply { putBoolean("radio", on); if (error != null) putString("radio_error", error) })
-        session?.setMediaButtonPreferences(ImmutableList.of(radioButton()))
+        radio = on; radioError = error
+        publishState()
         if (on && error == null) topUp()
     }
 
@@ -84,7 +104,7 @@ class PlaybackService : MediaLibraryService() {
                 val wasEmpty = p.currentMediaItem == null
                 if (radio) p.addMediaItems(next)
                 if (wasEmpty) { p.prepare(); p.play() }
-                session?.setSessionExtras(Bundle().apply { putBoolean("radio", true) })
+                radioError = null; publishState()
             } catch (e: Exception) {
                 setRadio(true, "La radio no pudo cargar canciones: ${e.message ?: "error de conexión"}")
             } finally { topping = false }
@@ -121,10 +141,11 @@ class PlaybackService : MediaLibraryService() {
             .build()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaLibrarySession.Builder(this, player, Callback()).setSessionActivity(open)
-            .setMediaButtonPreferences(ImmutableList.of(radioButton())).build()
+            .setMediaButtonPreferences(buttons()).build()
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 mediaItem?.let { lastItem = it; recent.addLast(Ids.songId(it.mediaId)); while (recent.size > 100) recent.removeFirst() }
+                if (songOnce) { songOnce = false; applyRepeat(); publishState() }
                 if (radio) topUp()
             }
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { if (radio) topUp() }
@@ -204,13 +225,18 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class Callback : MediaLibrarySession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(SessionCommand(Ids.CMD_RADIO, Bundle.EMPTY)).build()
+            val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                .add(SessionCommand(Ids.CMD_RADIO, Bundle.EMPTY)).add(SessionCommand(Ids.CMD_ONCE, Bundle.EMPTY)).add(SessionCommand(Ids.CMD_LIST, Bundle.EMPTY)).build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(cmds)
-                .setMediaButtonPreferences(ImmutableList.of(radioButton())).build()
+                .setMediaButtonPreferences(buttons()).build()
         }
 
         override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
-            if (customCommand.customAction == Ids.CMD_RADIO) setRadio(!radio)
+            when (customCommand.customAction) {
+                Ids.CMD_RADIO -> setRadio(!radio)
+                Ids.CMD_ONCE -> { songOnce = !songOnce; applyRepeat(); publishState() }
+                Ids.CMD_LIST -> { listRepeat = !listRepeat; applyRepeat(); publishState() }
+            }
             return com.google.common.util.concurrent.Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
