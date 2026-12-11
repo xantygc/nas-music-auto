@@ -119,6 +119,11 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
+    /** Al deslizar la app fuera de recientes se detiene la reproducción y se cierra el servicio. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        pauseAllPlayersAndStopSelf()
+    }
+
     override fun onDestroy() {
         scope.cancel()
         session?.run { player.release(); release() }
