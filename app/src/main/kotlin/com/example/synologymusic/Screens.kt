@@ -182,7 +182,7 @@ fun MainScreen(onLogout: () -> Unit) {
 @Composable
 private fun GenreFilter(selected: String?, onSelect: (String?) -> Unit) {
     var genres by remember { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(Unit) { attempt { client.genres() }.onSuccess { genres = it } }
+    LaunchedEffect(Unit) { attempt { client.families() }.onSuccess { f -> genres = f.map { it.name } } }
     if (genres.isEmpty()) return
     androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item { FilterChip(selected == null, { onSelect(null) }, { Text("Todos") }) }
@@ -219,7 +219,7 @@ private fun initialOf(name: String): String {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ArtistList(genre: String?, onClick: (Artist) -> Unit) = Loadable("artists:$genre", { client.artists(genre) }) { list ->
+private fun ArtistList(genre: String?, onClick: (Artist) -> Unit) = Loadable("artists:$genre", { if (genre == null) client.artists() else client.artistsFamily(genre) }) { list ->
     val groups = remember(list) { list.groupBy { initialOf(it.name) }.toSortedMap(compareBy { if (it == "#") "\uFFFF" else it }) }
     val letters = groups.keys.toList()
     // posición de la cabecera de cada letra dentro del LazyColumn (cabecera + artistas)
@@ -316,7 +316,7 @@ private fun SongsTab(genre: String?) {
         if (loading || done) return
         loading = true; error = null
         scope.launch {
-            attempt { client.songsPage(items.size, 200, genre) }.fold({ (l, t) ->
+            attempt { if (genre == null) client.songsPage(items.size, 200) else client.songsFamily(genre) to -1 }.fold({ (l, t) ->
                 items.addAll(l); if (t >= 0) total = t
                 if (l.size < 200 || (total >= 0 && items.size >= total)) done = true
             }, { error = it.message ?: "Error al cargar las canciones" })
@@ -349,11 +349,12 @@ private fun SongsTab(genre: String?) {
 }
 
 @Composable
-private fun GenreList(onClick: (String) -> Unit) = Loadable("genres", { client.genres() }) { list ->
+private fun GenreList(onClick: (String) -> Unit) = Loadable("genres", { client.families() }) { list ->
     if (list.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Tu biblioteca no tiene estilos definidos", color = MaterialTheme.colorScheme.onSurfaceVariant) }
     else LazyColumn(Modifier.fillMaxSize()) {
-        items(list, key = { it }) { g ->
-            val count by produceState<Int?>(null, g) { value = attempt { client.albums(genre = g).size }.getOrNull() }
+        items(list, key = { it.name }) { f ->
+            val g = f.name
+            val count by produceState<Int?>(null, g) { value = attempt { client.albumsFamily(g).size }.getOrNull() }
             Row(Modifier.fillMaxWidth().clickable { onClick(g) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Category, null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(16.dp))
@@ -368,7 +369,7 @@ private fun GenreList(onClick: (String) -> Unit) = Loadable("genres", { client.g
 
 @Composable
 private fun GenreScreen(genre: String, onAlbum: (Album) -> Unit) = Loadable("genre-screen:$genre", {
-    client.albums(genre = genre) to client.albums().size
+    client.albumsFamily(genre) to client.albums().size
 }) { (list, total) ->
     val ctx = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxSize()) {
@@ -388,7 +389,7 @@ private fun GenreScreen(genre: String, onAlbum: (Album) -> Unit) = Loadable("gen
 /** Álbumes con filtros: estilo (en el NAS), década y orden (en el móvil, sobre los datos ya cargados). */
 @Composable
 private fun AlbumsTab(genre: String?, onClick: (Album) -> Unit) = Loadable("albums:$genre", {
-    val filtered = client.albums(genre = genre)
+    val filtered = if (genre == null) client.albums() else client.albumsFamily(genre)
     filtered to (if (genre != null) client.albums().size else -1)
 }) { (list, total) ->
     var sort by remember { mutableIntStateOf(0) }
@@ -514,6 +515,9 @@ private fun FullPlayer(onClose: () -> Unit) {
     LaunchedEffect(PlayerConnection.isPlaying, dragging) { while (!dragging) { pos = PlayerConnection.positionMs; delay(500) } }
     val dur = PlayerConnection.durationMs
     var showQueue by remember { mutableStateOf(false) }
+    var artistView by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = artistView != null) { artistView = null }
+    artistView?.let { ArtistPanel(it) { artistView = null }; return }
     BackHandler(enabled = showQueue) { showQueue = false }
     if (showQueue) { QueuePanel { showQueue = false }; return }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -522,7 +526,9 @@ private fun FullPlayer(onClose: () -> Unit) {
         CoverImage(item?.mediaMetadata?.let { artOf(it) } ?: "", Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
         Spacer(Modifier.height(28.dp))
         Text(item?.mediaMetadata?.title?.toString().orEmpty(), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
-        Text(item?.mediaMetadata?.artist?.toString().orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth())
+        val artistName = (item?.mediaMetadata?.albumArtist ?: item?.mediaMetadata?.artist)?.toString().orEmpty()
+        Text(item?.mediaMetadata?.artist?.toString().orEmpty(), color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.fillMaxWidth().clickable(enabled = artistName.isNotEmpty()) { artistView = artistName })
         Spacer(Modifier.height(12.dp))
         Slider(value = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
             onValueChange = { dragging = true; pos = (it * dur).toLong() },
@@ -553,6 +559,40 @@ private fun FullPlayer(onClose: () -> Unit) {
         PlayerConnection.radioError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall) }
         PlayerConnection.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp)) }
         Spacer(Modifier.weight(1f))
+    }
+}
+
+/** Álbumes del artista que suena, con opciones para añadirlos a la cola sin cortar la reproducción. */
+@Composable
+private fun ArtistPanel(artist: String, onBack: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+            Text(artist, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Loadable("artist-panel:$artist", { client.albums(artist) }) { albums ->
+            if (albums.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Text("No hay álbumes de este artista", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            else LazyColumn(Modifier.fillMaxSize()) {
+                item {
+                    Button({ PlayerConnection.enqueue(Ids.artist(artist), artist, null, client.artistCoverUrl(artist)); android.widget.Toast.makeText(ctx, "Todo de $artist añadido a la cola", android.widget.Toast.LENGTH_SHORT).show() },
+                        Modifier.fillMaxWidth().padding(16.dp, 4.dp).height(48.dp), shape = CircleShape) {
+                        Icon(Icons.Filled.QueueMusic, null); Spacer(Modifier.width(8.dp)); Text("Añadir todos los álbumes a la cola")
+                    }
+                }
+                items(albums, key = { it.artist + "|" + it.name }) { a ->
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cover(client.albumCoverUrl(a.name, a.artist), 56.dp); Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (a.year > 0) Text("${a.year}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        QueueMenu({ PlayerConnection.enqueue(Ids.album(a), a.name, a.artist, client.albumCoverUrl(a.name, a.artist), next = true) },
+                            { PlayerConnection.enqueue(Ids.album(a), a.name, a.artist, client.albumCoverUrl(a.name, a.artist)) })
+                    }
+                }
+            }
+        }
     }
 }
 

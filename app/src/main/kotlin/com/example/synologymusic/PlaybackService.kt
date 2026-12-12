@@ -119,7 +119,11 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun nextRadioSongs(cur: MediaItem, n: Int): List<MediaItem> {
         val genre = cur.mediaMetadata.extras?.getString("genre").orEmpty()
         val artist = cur.mediaMetadata.artist?.toString().orEmpty()
-        var albums = if (genre.isNotEmpty()) runCatching { client.albums(genre = genre) }.getOrDefault(emptyList()) else emptyList()
+        // Se busca por familia de estilo (más variedad); si el género no encaja en ninguna, por el género exacto.
+        val family = if (genre.isNotEmpty()) GenreFamilies.primaryFamily(genre) else ""
+        var albums = if (genre.isEmpty()) emptyList() else runCatching {
+            if (family != GenreFamilies.OTHER) client.albumsFamily(family) else client.albums(genre = genre)
+        }.getOrDefault(emptyList())
         if (albums.isEmpty() && artist.isNotEmpty()) albums = runCatching { client.albums(artist = artist) }.getOrDefault(emptyList())
         if (albums.isEmpty()) albums = client.albums()
         val songs = albums.shuffled().take(6).flatMap { client.songs(it.name, it.artist) }
@@ -212,8 +216,8 @@ class PlaybackService : MediaLibraryService() {
         parentId == Ids.ROOT -> listOf(folder(Ids.ARTISTS, "Artistas"), folder(Ids.ALBUMS, "Álbumes"), folder(Ids.SONGS, "Canciones"), folder(Ids.GENRES, "Géneros"))
         parentId == Ids.ARTISTS -> client.artists().map(::artistItem)
         parentId == Ids.ALBUMS -> client.albums().map(::albumItem)
-        parentId == Ids.GENRES -> client.genres().map { folder(Ids.genre(it), it) }
-        parentId.startsWith("genre:") -> listOf(shuffleItem(parentId)) + client.albums(genre = Uri.decode(parentId.removePrefix("genre:"))).map(::albumItem)
+        parentId == Ids.GENRES -> client.families().map { folder(Ids.genre(it.name), it.name) }
+        parentId.startsWith("genre:") -> listOf(shuffleItem(parentId)) + client.albumsFamily(Uri.decode(parentId.removePrefix("genre:"))).map(::albumItem)
         parentId.startsWith("artist:") -> client.albums(Uri.decode(parentId.removePrefix("artist:"))).map(::albumItem)
         parentId.startsWith("album:") -> listOf(enqueueItem(parentId)) + Ids.parseAlbum(parentId).let { client.songs(it.name, it.artist) }.map(::songItem)
         else -> emptyList()

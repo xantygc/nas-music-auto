@@ -20,6 +20,8 @@ data class Song(
 )
 data class SearchResult(val artists: List<Artist>, val albums: List<Album>, val songs: List<Song>)
 
+class Family(val name: String, val genres: List<String>)
+
 class SynologyException(message: String, val code: Int = 0) : Exception(message)
 
 /** Cliente mínimo de la API web de Audio Station (no documentada oficialmente). */
@@ -191,8 +193,31 @@ class SynologyClient(private val settings: Settings) {
     fun artistCoverUrl(name: String) = if (settings.demo) DemoData.artistCover(name) else url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getcover", "artist_name" to name))
     fun streamUrl(id: String) = if (settings.demo) DemoData.streamUrl(id) else url("AudioStation/stream.cgi", mapOf("api" to "SYNO.AudioStation.Stream", "version" to "2", "method" to "stream", "id" to id))
 
+    // ---- Estilos simplificados: familias que agrupan los géneros reales ----
+    @Volatile private var familiesCache: List<Family>? = null
+
+    suspend fun families(): List<Family> = familiesCache ?: run {
+        val map = LinkedHashMap<String, MutableList<String>>()
+        genres().forEach { g -> GenreFamilies.familiesOf(g).forEach { f -> map.getOrPut(f) { mutableListOf() }.add(g) } }
+        map.map { Family(it.key, it.value) }.sortedWith(compareBy({ it.name == GenreFamilies.OTHER }, { it.name })).also { familiesCache = it }
+    }
+
+    private suspend fun genresOf(family: String) = families().firstOrNull { it.name == family }?.genres.orEmpty()
+
+    suspend fun albumsFamily(family: String): List<Album> =
+        genresOf(family).flatMap { albums(genre = it) }.distinctBy { it.artist + "|" + it.name }.sortedBy { it.name.lowercase() }
+
+    suspend fun artistsFamily(family: String): List<Artist> =
+        genresOf(family).flatMap { artists(it) }.distinctBy { it.name }.sortedBy { it.name.lowercase() }
+
+    suspend fun songsFamily(family: String): List<Song> = genresOf(family).flatMap { g ->
+        val out = ArrayList<Song>(); var offset = 0
+        while (true) { val (l, _) = songsPage(offset, 500, g); out += l; if (l.size < 500) break; offset += l.size }
+        out
+    }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
+
     suspend fun ensureSession() { if (sid == null) login() }
-    fun logout() { sid = null }
+    fun logout() { sid = null; familiesCache = null }
 }
 
 object Services {
