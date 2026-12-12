@@ -46,6 +46,13 @@ object ListCache {
         return l
     }
 
+    fun <T> peek(key: String, dec: (JSONObject) -> T): List<T>? {
+        val f = file(key) ?: return null
+        if (!f.exists() || System.currentTimeMillis() - f.lastModified() >= TTL) return null
+        return runCatching { JSONArray(f.readText()).let { a -> (0 until a.length()).map { dec(a.getJSONObject(it)) } } }.getOrNull()
+    }
+    fun <T> put(key: String, enc: (T) -> JSONObject, l: List<T>) { val f = file(key) ?: return; if (l.isNotEmpty()) runCatching { f.writeText(JSONArray(l.map(enc)).toString()) } }
+
     /** Borra la caché (al cerrar sesión o al pulsar «Actualizar») y fuerza a las pantallas a recargar. */
     fun clear() { dir?.listFiles()?.forEach { it.delete() }; version++ }
 }
@@ -162,6 +169,48 @@ class SynologyClient(private val settings: Settings) {
             if (arr.length() < page || offset >= d.optInt("total", Int.MAX_VALUE)) break
         }
         return out
+    }
+
+    /**
+     * Carga progresiva: emite enseguida la primera página y sigue pidiendo el resto en segundo plano.
+     * Con caché vigente emite el listado completo de una vez. [emit] recibe siempre la lista acumulada.
+     */
+    private suspend fun <T> progressive(cgi: String, api: String, v: Int, key: String, extra: Map<String, String>, cacheKey: String,
+                                        enc: (T) -> JSONObject, dec: (JSONObject) -> T, map: (JSONObject) -> T, emit: (List<T>) -> Unit) {
+        ListCache.peek(cacheKey, dec)?.let { emit(it); return }
+        val out = ArrayList<T>(); var offset = 0; var size = 60
+        while (true) {
+            val d = call(cgi, api, v, "list", extra + mapOf("offset" to "$offset", "limit" to "$size"))
+            val arr = d.optJSONArray(key) ?: break
+            for (i in 0 until arr.length()) out += map(arr.getJSONObject(i))
+            offset += arr.length()
+            emit(ArrayList(out))
+            if (arr.length() < size || offset >= d.optInt("total", Int.MAX_VALUE)) break
+            size = 300
+        }
+        ListCache.put(cacheKey, enc, out)
+    }
+
+    suspend fun artistsProgressive(genre: String?, emit: (List<Artist>) -> Unit) {
+        if (settings.demo || genre != null) { emit(if (genre == null) artists() else artistsFamily(genre)); return }
+        progressive("artist.cgi", "SYNO.AudioStation.Artist", 4, "artists", mapOf("library" to "all", "sort_by" to "name", "sort_direction" to "ASC"),
+            ck("artists", null), artistEnc, artistDec, ::artistOf, emit)
+    }
+
+    suspend fun albumsProgressive(genre: String?, emit: (List<Album>) -> Unit) {
+        if (settings.demo) { emit(if (genre == null) albums() else albumsFamily(genre)); return }
+        if (genre != null) {
+            // Un estilo agrupa varios géneros: se muestran a medida que cada uno termina.
+            val acc = LinkedHashMap<String, Album>()
+            for (g in genresOf(genre)) {
+                albums(genre = g).forEach { acc.putIfAbsent(it.artist + "|" + it.name, it) }
+                emit(acc.values.sortedBy { it.name.lowercase() })
+            }
+            if (acc.isEmpty()) emit(emptyList())
+            return
+        }
+        progressive("album.cgi", "SYNO.AudioStation.Album", 3, "albums", mapOf("library" to "all", "sort_by" to "name", "sort_direction" to "ASC"),
+            ck("albums", null, null), albumEnc, albumDec, ::albumOf, emit)
     }
 
     private fun artistOf(o: JSONObject) = Artist(o.optString("name"))

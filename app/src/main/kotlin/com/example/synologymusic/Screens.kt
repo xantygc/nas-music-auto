@@ -208,6 +208,34 @@ private fun <T> Loadable(key: Any, load: suspend () -> T, content: @Composable (
     }
 }
 
+/** Como Loadable, pero muestra ya la primera página y sigue cargando el resto en segundo plano (barra fina arriba mientras tanto). */
+@Composable
+private fun <T> ProgressiveLoadable(key: Any, load: suspend ((List<T>) -> Unit) -> Unit, content: @Composable (List<T>) -> Unit) {
+    var items by remember(key) { mutableStateOf<List<T>?>(null) }
+    var loading by remember(key) { mutableStateOf(true) }
+    var error by remember(key) { mutableStateOf<String?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    val cacheVersion = ListCache.version
+    LaunchedEffect(key, retry, cacheVersion) {
+        items = null; error = null; loading = true
+        attempt { load { items = it } }.onFailure { error = it.message ?: "Error de conexión" }
+        loading = false
+        if (items == null && error == null) items = emptyList()
+    }
+    val l = items
+    when {
+        l != null -> Box(Modifier.fillMaxSize()) {
+            content(l)
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).align(Alignment.TopCenter))
+            error?.let { e -> Text(e, Modifier.align(Alignment.BottomCenter).padding(8.dp), color = MaterialTheme.colorScheme.error) }
+        }
+        error != null -> Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            Text(error!!, color = MaterialTheme.colorScheme.error); Spacer(Modifier.height(12.dp)); Button({ retry++ }) { Text("Reintentar") }
+        }
+        else -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+    }
+}
+
 @Composable
 private fun Cover(url: Any, size: Dp, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(6.dp), modifier: Modifier = Modifier) {
     CoverImage(url, modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant))
@@ -221,7 +249,7 @@ private fun initialOf(name: String): String {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ArtistList(genre: String?, onClick: (Artist) -> Unit) = Loadable("artists:$genre", { if (genre == null) client.artists() else client.artistsFamily(genre) }) { list ->
+private fun ArtistList(genre: String?, onClick: (Artist) -> Unit) = ProgressiveLoadable<Artist>("artists:$genre", { emit -> client.artistsProgressive(genre, emit) }) { list ->
     val groups = remember(list) { list.groupBy { initialOf(it.name) }.toSortedMap(compareBy { if (it == "#") "\uFFFF" else it }) }
     val letters = groups.keys.toList()
     // posición de la cabecera de cada letra dentro del LazyColumn (cabecera + artistas)
@@ -418,10 +446,9 @@ private fun GenreScreen(genre: String, onAlbum: (Album) -> Unit) = Loadable("gen
 
 /** Álbumes con filtros: estilo (en el NAS), década y orden (en el móvil, sobre los datos ya cargados). */
 @Composable
-private fun AlbumsTab(genre: String?, onClick: (Album) -> Unit) = Loadable("albums:$genre", {
-    val filtered = if (genre == null) client.albums() else client.albumsFamily(genre)
-    filtered to (if (genre != null) client.albums().size else -1)
-}) { (list, total) ->
+private fun AlbumsTab(genre: String?, onClick: (Album) -> Unit) = ProgressiveLoadable<Album>("albums:$genre", { emit -> client.albumsProgressive(genre, emit) }) { list ->
+    var total by remember(genre) { mutableIntStateOf(-1) }
+    LaunchedEffect(genre, list.size) { if (genre != null && total < 0) total = attempt { client.albums().size }.getOrDefault(-1) }
     var sort by remember { mutableIntStateOf(0) }
     var decade by remember { mutableStateOf<Int?>(null) }
     val decades = list.filter { it.year > 0 }.map { it.year / 10 * 10 }.distinct().sortedDescending()
