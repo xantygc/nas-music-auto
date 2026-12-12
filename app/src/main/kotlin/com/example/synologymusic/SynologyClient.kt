@@ -6,6 +6,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -25,7 +28,35 @@ class Family(val name: String, val genres: List<String>)
 class SynologyException(message: String, val code: Int = 0) : Exception(message)
 
 /** Cliente mínimo de la API web de Audio Station (no documentada oficialmente). */
+/** Caché de listados en disco (24 h): artistas, álbumes, géneros y canciones de álbum se bajan una vez y se reutilizan. */
+object ListCache {
+    private const val TTL = 24L * 3600 * 1000
+    private var dir: java.io.File? = null
+    var version by androidx.compose.runtime.mutableIntStateOf(0); private set
+    fun init(ctx: android.content.Context) { dir = java.io.File(ctx.filesDir, "list_cache").apply { mkdirs() } }
+    private fun file(key: String) = dir?.let { java.io.File(it, java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { b -> "%02x".format(b) }.take(40) + ".json") }
+
+    suspend fun <T> get(key: String, enc: (T) -> JSONObject, dec: (JSONObject) -> T, load: suspend () -> List<T>): List<T> {
+        val f = file(key)
+        if (f != null && f.exists() && System.currentTimeMillis() - f.lastModified() < TTL) {
+            runCatching { JSONArray(f.readText()).let { a -> (0 until a.length()).map { dec(a.getJSONObject(it)) } } }.onSuccess { return it }
+        }
+        val l = load()
+        if (f != null && l.isNotEmpty()) runCatching { f.writeText(JSONArray(l.map(enc)).toString()) }
+        return l
+    }
+
+    /** Borra la caché (al cerrar sesión o al pulsar «Actualizar») y fuerza a las pantallas a recargar. */
+    fun clear() { dir?.listFiles()?.forEach { it.delete() }; version++ }
+}
+
 class SynologyClient(private val settings: Settings) {
+    private fun ck(kind: String, vararg p: String?) = listOf(kind, settings.baseUrl, settings.user, *p).joinToString("|")
+    private val artistEnc = { a: Artist -> JSONObject().put("n", a.name) }
+    private val artistDec = { o: JSONObject -> Artist(o.getString("n")) }
+    private val albumEnc = { a: Album -> JSONObject().put("n", a.name).put("a", a.artist).put("y", a.year) }
+    private val albumDec = { o: JSONObject -> Album(o.getString("n"), o.getString("a"), o.optInt("y")) }
+
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
 
@@ -155,16 +186,22 @@ class SynologyClient(private val settings: Settings) {
         )
     }
 
-    suspend fun genres(): List<String> = if (settings.demo) DemoData.genres() else paged("genre.cgi", "SYNO.AudioStation.Genre", 3, "genres",
+    suspend fun genres(): List<String> = if (settings.demo) DemoData.genres() else ListCache.get(ck("genres"), { JSONObject().put("n", it) }, { it.getString("n") }) { genresRemote() }
+    private suspend fun genresRemote(): List<String> = paged("genre.cgi", "SYNO.AudioStation.Genre", 3, "genres",
         mapOf("library" to "all", "sort_by" to "name", "sort_direction" to "ASC")) { it.optString("name") }.filter { it.isNotBlank() }
 
-    suspend fun artists(genre: String? = null): List<Artist> = if (settings.demo) DemoData.artists(genre) else paged("artist.cgi", "SYNO.AudioStation.Artist", 4, "artists",
+    suspend fun artists(genre: String? = null): List<Artist> = if (settings.demo) DemoData.artists(genre) else ListCache.get(ck("artists", genre), artistEnc, artistDec) { artistsRemote(genre) }
+    private suspend fun artistsRemote(genre: String?): List<Artist> = paged("artist.cgi", "SYNO.AudioStation.Artist", 4, "artists",
         buildMap { put("library", "all"); put("sort_by", "name"); put("sort_direction", "ASC"); if (genre != null) put("genre", genre) }, ::artistOf)
 
-    suspend fun albums(artist: String? = null, genre: String? = null): List<Album> = if (settings.demo) DemoData.albums(artist, genre) else paged("album.cgi", "SYNO.AudioStation.Album", 3, "albums",
+    suspend fun albums(artist: String? = null, genre: String? = null): List<Album> = if (settings.demo) DemoData.albums(artist, genre) else ListCache.get(ck("albums", artist, genre), albumEnc, albumDec) { albumsRemote(artist, genre) }
+    private suspend fun albumsRemote(artist: String?, genre: String?): List<Album> = paged("album.cgi", "SYNO.AudioStation.Album", 3, "albums",
         buildMap { put("library", "all"); put("sort_by", "name"); put("sort_direction", "ASC"); if (artist != null) put("artist", artist); if (genre != null) put("genre", genre) }, ::albumOf)
 
-    suspend fun songs(album: String, albumArtist: String): List<Song> = if (settings.demo) DemoData.songs(album, albumArtist) else paged("song.cgi", "SYNO.AudioStation.Song", 3, "songs",
+    private val songEnc = { s: Song -> JSONObject().put("i", s.id).put("t", s.title).put("a", s.artist).put("b", s.album).put("aa", s.albumArtist).put("n", s.track).put("d", s.disc).put("l", s.durationMs).put("g", s.genre) }
+    private val songDec = { o: JSONObject -> Song(o.getString("i"), o.getString("t"), o.getString("a"), o.getString("b"), o.getString("aa"), o.getInt("n"), o.getInt("d"), o.getLong("l"), o.optString("g")) }
+    suspend fun songs(album: String, albumArtist: String): List<Song> = if (settings.demo) DemoData.songs(album, albumArtist) else ListCache.get(ck("songs", album, albumArtist), songEnc, songDec) { songsRemote(album, albumArtist) }
+    private suspend fun songsRemote(album: String, albumArtist: String): List<Song> = paged("song.cgi", "SYNO.AudioStation.Song", 3, "songs",
         mapOf("library" to "all", "album" to album, "album_artist" to albumArtist, "additional" to "song_tag,song_audio"), ::songOf)
         .sortedWith(compareBy({ it.disc }, { it.track }))
 
@@ -238,14 +275,15 @@ class SynologyClient(private val settings: Settings) {
     suspend fun relogin() { sid = null; if (!settings.demo) login() }
 
     suspend fun ensureSession() { if (sid == null) login() }
-    fun logout() { sid = null; familiesCache = null }
+    fun resetFamilies() { familiesCache = null }
+    fun logout() { sid = null; familiesCache = null; ListCache.clear() }
 }
 
 object Services {
     lateinit var settings: Settings
     lateinit var client: SynologyClient
     fun init(ctx: android.content.Context) {
-        LocalLibrary.init(ctx)
+        LocalLibrary.init(ctx); ListCache.init(ctx)
         if (!::settings.isInitialized) { settings = Settings(ctx.applicationContext); client = SynologyClient(settings) }
     }
 }

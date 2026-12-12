@@ -147,7 +147,7 @@ fun MainScreen(onLogout: () -> Unit) {
                 TopAppBar(title = { Text(when (top) { is Route.ArtistR -> top.name; is Route.AlbumR -> top.album.name; is Route.GenreR -> top.name
                     null -> listOf("Artistas", "Álbumes", "Canciones", "Estilos", "Buscar")[tab] }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { if (top != null) IconButton({ stack.removeLast() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") } },
-                    actions = { if (top == null) IconButton(onLogout) { Icon(Icons.AutoMirrored.Filled.Logout, "Cerrar sesión") } },
+                    actions = { if (top == null) IconButton({ client.resetFamilies(); ListCache.clear() }) { Icon(Icons.Filled.Refresh, "Actualizar listados") }; if (top == null) IconButton(onLogout) { Icon(Icons.AutoMirrored.Filled.Logout, "Cerrar sesión") } },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
             },
             bottomBar = {
@@ -195,7 +195,8 @@ private fun GenreFilter(selected: String?, onSelect: (String?) -> Unit) {
 private fun <T> Loadable(key: Any, load: suspend () -> T, content: @Composable (T) -> Unit) {
     var state by remember(key) { mutableStateOf<Result<T>?>(null) }
     var retry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(key, retry) { state = null; state = attempt { load() } }
+    val cacheVersion = ListCache.version
+    LaunchedEffect(key, retry, cacheVersion) { state = null; state = attempt { load() } }
     when (val r = state) {
         null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
         else -> r.fold({ content(it) }, {
