@@ -38,7 +38,7 @@ object PlayerConnection : Player.Listener {
             override fun onExtrasChanged(controller: MediaController, extras: android.os.Bundle) { radio = extras.getBoolean("radio"); radioError = extras.getString("radio_error"); repeatOnce = extras.getBoolean("repeat_once"); repeatList = extras.getBoolean("repeat_list") }
         }).buildAsync()
         f.addListener({
-            val c = f.get(); controller = c; c.addListener(this); refresh(c)
+            try { val c = f.get(); controller = c; c.addListener(this); refresh(c) } catch (e: Exception) { error = "No se pudo iniciar el reproductor" }
         }, MoreExecutors.directExecutor())
     }
 

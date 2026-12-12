@@ -168,7 +168,7 @@ class PlaybackService : MediaLibraryService() {
     /** Deja la última cola cargada (en pausa y sin red) para que el móvil y el coche muestren lo último que sonaba. */
     private fun restoreSnapshot(player: Player) {
         val snap = LocalLibrary.loadSnapshot() ?: return
-        player.setMediaItems(snap.songs.map { songItem(it) }, snap.index.coerceIn(0, snap.songs.lastIndex), snap.positionMs)
+        player.setMediaItems(snap.songs.mapNotNull { runCatching { songItem(it) }.getOrNull() }, snap.index.coerceIn(0, snap.songs.lastIndex), snap.positionMs)
     }
 
     private fun refreshUris(i: MediaItem) = if (i.mediaId.startsWith("song:")) i.buildUpon().setUri(client.streamUrl(Ids.songId(i.mediaId))).build() else i
@@ -221,7 +221,8 @@ class PlaybackService : MediaLibraryService() {
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { recoverPlayback() }
         })
-        restoreSnapshot(player)
+        // Restaurar la cola nunca debe poder tumbar el servicio: si falla, se descarta lo guardado.
+        try { restoreSnapshot(player) } catch (e: Throwable) { runCatching { LocalLibrary.saveSnapshot(emptyList(), 0, 0) } }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
@@ -390,7 +391,9 @@ class PlaybackService : MediaLibraryService() {
         override fun onPlaybackResumption(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean): ListenableFuture<MediaItemsWithStartPosition> = scope.future {
             val snap = LocalLibrary.loadSnapshot() ?: throw UnsupportedOperationException("Nada que reanudar")
             runCatching { client.relogin() }
-            MediaItemsWithStartPosition(snap.songs.map { songItem(it) }, snap.index.coerceIn(0, snap.songs.lastIndex), snap.positionMs)
+            val items = snap.songs.mapNotNull { runCatching { songItem(it) }.getOrNull() }
+            if (items.isEmpty()) throw UnsupportedOperationException("Nada que reanudar")
+            MediaItemsWithStartPosition(items, snap.index.coerceIn(0, items.lastIndex), snap.positionMs)
         }
 
         override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?) =
