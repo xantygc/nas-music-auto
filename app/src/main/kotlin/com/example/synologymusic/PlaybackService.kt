@@ -254,6 +254,17 @@ class PlaybackService : MediaLibraryService() {
                 .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
     }
 
+    // Android Auto limita los elementos por lista: con muchos, se agrupan en carpetas por letra.
+    private val LETTER_LIMIT = 100
+    private fun letterOf(name: String): String {
+        val c = java.text.Normalizer.normalize(name.trim().removePrefix("The ").removePrefix("the "), java.text.Normalizer.Form.NFD).firstOrNull { it.isLetterOrDigit() } ?: return "#"
+        return if (c.isLetter()) c.uppercaseChar().toString() else "#"
+    }
+    private fun letterFolders(kind: String, names: List<String>): List<MediaItem> {
+        val counts = names.groupingBy(::letterOf).eachCount().toSortedMap(compareBy<String> { it == "#" }.thenBy { it })
+        return counts.map { (l, n) -> folder("letter:$kind:$l", l, "$n ${if (kind == "artists") "artistas" else "álbumes"}") }
+    }
+
     private fun albumItem(a: Album) = folder(Ids.album(a), a.name, a.artist, client.albumCoverUrl(a.name, a.artist), MediaMetadata.MEDIA_TYPE_ALBUM)
     private fun artistItem(a: Artist) = folder(Ids.artist(a.name), a.name, null, client.artistCoverUrl(a.name), MediaMetadata.MEDIA_TYPE_ARTIST)
 
@@ -276,8 +287,10 @@ class PlaybackService : MediaLibraryService() {
         parentId == Ids.PLAYLISTS -> client.playlists().map { folder(Ids.PLAYLIST + Uri.encode(it.id), it.name, null, null, MediaMetadata.MEDIA_TYPE_PLAYLIST) }
         parentId.startsWith(Ids.PLAYLIST) -> listOf(shuffleItem(parentId)) + client.playlistSongs(Uri.decode(parentId.removePrefix(Ids.PLAYLIST))).map { songItem(it, parentId) }
         parentId == Ids.RECENT || parentId == Ids.TOP || parentId == Ids.FAVS -> listItems("list:$parentId")
-        parentId == Ids.ARTISTS -> client.artists().map(::artistItem)
-        parentId == Ids.ALBUMS -> client.albums().map(::albumItem)
+        parentId == Ids.ARTISTS -> client.artists().let { l -> if (l.size <= LETTER_LIMIT) l.map(::artistItem) else letterFolders("artists", l.map { it.name }) }
+        parentId == Ids.ALBUMS -> client.albums().let { l -> if (l.size <= LETTER_LIMIT) l.map(::albumItem) else letterFolders("albums", l.map { it.name }) }
+        parentId.startsWith("letter:artists:") -> client.artists().filter { letterOf(it.name) == parentId.removePrefix("letter:artists:") }.map(::artistItem)
+        parentId.startsWith("letter:albums:") -> client.albums().filter { letterOf(it.name) == parentId.removePrefix("letter:albums:") }.map(::albumItem)
         parentId == Ids.GENRES -> client.families().map { folder(Ids.genre(it.name), it.name) }
         parentId.startsWith("genre:") -> listOf(shuffleItem(parentId)) + client.albumsFamily(Uri.decode(parentId.removePrefix("genre:"))).map(::albumItem)
         parentId.startsWith("artist:") -> client.albums(Uri.decode(parentId.removePrefix("artist:"))).map(::albumItem)
