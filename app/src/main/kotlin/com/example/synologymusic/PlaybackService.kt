@@ -33,7 +33,7 @@ import androidx.media3.session.SessionResult
 /** Identificadores del árbol de contenido: root, artists, albums, artist:<n>, album:<artista>|<álbum>, song:<id>@<álbum>. */
 object Ids {
     const val ENQUEUE = "enqueue:"; const val SHUFFLE = "shuffle:"; const val RADIO = "radio:"; const val CMD_RADIO = "com.nasmusicauto.app.TOGGLE_RADIO"; const val CMD_ONCE = "com.nasmusicauto.app.TOGGLE_REPEAT_ONCE"; const val CMD_LIST = "com.nasmusicauto.app.TOGGLE_REPEAT_LIST"
-    const val CMD_FAV = "com.nasmusicauto.app.TOGGLE_FAVORITE"; const val HOME = "home"; const val RECENT = "recent"; const val TOP = "top"; const val FAVS = "favorites"
+    const val CMD_FAV = "com.nasmusicauto.app.TOGGLE_FAVORITE"; const val HOME = "home"; const val PLAYLISTS = "playlists"; const val PLAYLIST = "playlist:"; const val RECENT = "recent"; const val TOP = "top"; const val FAVS = "favorites"
     const val ROOT = "root"; const val ARTISTS = "artists"; const val ALBUMS = "albums"; const val SONGS = "songs"; const val GENRES = "genres"
     fun genre(name: String) = "genre:" + Uri.encode(name)
     fun artist(name: String) = "artist:" + Uri.encode(name)
@@ -242,7 +242,16 @@ class PlaybackService : MediaLibraryService() {
         id.startsWith("album:") -> children(id).filter { it.mediaId.startsWith("song:") }
         id.startsWith("artist:") || id.startsWith("genre:") ->
             children(id).filter { it.mediaId.startsWith("album:") }.flatMap { a -> songsFor(a.mediaId) }.take(500)
+        id.startsWith(Ids.PLAYLIST) -> client.playlistSongs(Uri.decode(id.removePrefix(Ids.PLAYLIST))).map { songItem(it, id) }
         else -> emptyList()
+    }
+
+    /** Botón de radio: arranca desde la última canción escuchada. */
+    private fun radioItem(): MediaItem? {
+        val last = LocalLibrary.recents().firstOrNull() ?: return null
+        return MediaItem.Builder().setMediaId(Ids.RADIO + Ids.song(last, "list:" + Ids.RECENT))
+            .setMediaMetadata(MediaMetadata.Builder().setTitle("📻 Radio").setSubtitle("Desde: " + last.title).art(client.songCoverUrl(last.id))
+                .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
     }
 
     private fun albumItem(a: Album) = folder(Ids.album(a), a.name, a.artist, client.albumCoverUrl(a.name, a.artist), MediaMetadata.MEDIA_TYPE_ALBUM)
@@ -263,7 +272,9 @@ class PlaybackService : MediaLibraryService() {
 
     private suspend fun children(parentId: String): List<MediaItem> = when {
         parentId == Ids.ROOT -> listOf(folder(Ids.HOME, "Inicio"), folder(Ids.ARTISTS, "Artistas"), folder(Ids.ALBUMS, "Álbumes"), folder(Ids.GENRES, "Géneros"))
-        parentId == Ids.HOME -> listOf(folder(Ids.RECENT, "Reciente"), folder(Ids.TOP, "Más escuchado"), folder(Ids.FAVS, "Favoritas"), folder(Ids.SONGS, "Todas las canciones"))
+        parentId == Ids.HOME -> listOfNotNull(radioItem(), folder(Ids.PLAYLISTS, "Listas de Audio Station"), folder(Ids.RECENT, "Reciente"), folder(Ids.TOP, "Más escuchado"), folder(Ids.FAVS, "Favoritas"), folder(Ids.SONGS, "Todas las canciones"))
+        parentId == Ids.PLAYLISTS -> client.playlists().map { folder(Ids.PLAYLIST + Uri.encode(it.id), it.name, null, null, MediaMetadata.MEDIA_TYPE_PLAYLIST) }
+        parentId.startsWith(Ids.PLAYLIST) -> listOf(shuffleItem(parentId)) + client.playlistSongs(Uri.decode(parentId.removePrefix(Ids.PLAYLIST))).map { songItem(it, parentId) }
         parentId == Ids.RECENT || parentId == Ids.TOP || parentId == Ids.FAVS -> listItems("list:$parentId")
         parentId == Ids.ARTISTS -> client.artists().map(::artistItem)
         parentId == Ids.ALBUMS -> client.albums().map(::albumItem)
@@ -287,6 +298,36 @@ class PlaybackService : MediaLibraryService() {
         val ctx = Ids.songAlbumId(songMediaId)
         if (ctx.startsWith("album:")) { val a = Ids.parseAlbum(ctx); return client.songs(a.name, a.artist).firstOrNull { it.id == Ids.songId(songMediaId) } }
         return LocalLibrary.find(Ids.songId(songMediaId))
+    }
+
+    /**
+     * Voz: "pon rock de Metallica" (estilo + artista), "pon el álbum X", "pon X". Heurística propia, NO verificada con el asistente real.
+     */
+    private suspend fun voiceItems(raw: String): List<MediaItem> {
+        val q = raw.trim().lowercase().replace(Regex("^(pon|ponme|reproduce|reproduceme|escucha|play)\\s+"), "").trim()
+        Regex("^(?:el |un )?(?:álbum|album|disco)\\s+(?:de\\s+)?(.+)$").find(q)?.let { m ->
+            val r = client.search(m.groupValues[1])
+            r.albums.firstOrNull()?.let { a -> return client.songs(a.name, a.artist).map(::songItem) }
+        }
+        Regex("^(?:música |musica |canciones )?(?:de )?(.+?) de (.+)$").find(q)?.let { m ->
+            val fam = GenreFamilies.families().firstOrNull { it.equals(m.groupValues[1], true) || it.lowercase().split(" / ").any { p -> p == m.groupValues[1] } }
+            if (fam != null) {
+                val ar = client.search(m.groupValues[2]).artists.firstOrNull()
+                if (ar != null) {
+                    val songs = children(Ids.artist(ar.name)).filter { it.mediaId.startsWith("album:") }.flatMap { a -> songsFor(a.mediaId) }
+                    val byGenre = songs.filter { fam in GenreFamilies.familiesOf(it.mediaMetadata.extras?.getString("genre").orEmpty()) }
+                    return byGenre.ifEmpty { songs }.take(500)
+                }
+            }
+        }
+        Regex("^(?:música |musica |algo )?(?:de )(.+)$").find(q)?.let { m ->
+            client.search(m.groupValues[1]).artists.firstOrNull()?.let { ar -> return songsFor(Ids.artist(ar.name)) }
+        }
+        GenreFamilies.families().firstOrNull { f -> f.lowercase().split(" / ").any { it == q.removePrefix("música ").removePrefix("musica ") } }?.let { f ->
+            return songsFor(Ids.genre(f)).shuffled()
+        }
+        val r = client.search(q)
+        return r.songs.map(::songItem).ifEmpty { r.albums.firstOrNull()?.let { a -> client.songs(a.name, a.artist).map(::songItem) } ?: emptyList() }
     }
 
     private suspend fun searchItems(q: String): List<MediaItem> = client.search(q).let { r ->
@@ -381,6 +422,11 @@ class PlaybackService : MediaLibraryService() {
                         setRadio(true)
                         MediaItemsWithStartPosition(listOfNotNull(seed), 0, 0)
                     }
+                    mediaItems.size == 1 && id.startsWith("song:") && Ids.songAlbumId(id).startsWith(Ids.PLAYLIST) -> {
+                        val items = songsFor(Ids.songAlbumId(id))
+                        MediaItemsWithStartPosition(items, items.indexOfFirst { Ids.songId(it.mediaId) == Ids.songId(id) }.coerceAtLeast(0), start)
+                    }
+                    mediaItems.size == 1 && id.startsWith(Ids.PLAYLIST) -> MediaItemsWithStartPosition(songsFor(id), 0, 0)
                     mediaItems.size == 1 && id.startsWith("song:") && Ids.songAlbumId(id).startsWith("list:") -> {
                         val items = listItems(Ids.songAlbumId(id))
                         MediaItemsWithStartPosition(items, items.indexOfFirst { Ids.songId(it.mediaId) == Ids.songId(id) }.coerceAtLeast(0), start)
@@ -391,9 +437,7 @@ class PlaybackService : MediaLibraryService() {
                     mediaItems.size == 1 && id.startsWith("artist:") ->
                         MediaItemsWithStartPosition(children(id).filter { it.mediaId.startsWith("album:") }.flatMap { a -> children(a.mediaId).filter { it.mediaId.startsWith("song:") } }, 0, 0)
                     !query.isNullOrBlank() && id.isEmpty() -> {
-                        val r = client.search(query)
-                        val songs = r.songs.map(::songItem).ifEmpty { r.albums.firstOrNull()?.let { a -> client.songs(a.name, a.artist).map(::songItem) } ?: emptyList() }
-                        MediaItemsWithStartPosition(songs, 0, 0)
+                        MediaItemsWithStartPosition(voiceItems(query), 0, 0)
                     }
                     else -> MediaItemsWithStartPosition(mediaItems.map(::refreshed), startIndex, startPositionMs)
                 }

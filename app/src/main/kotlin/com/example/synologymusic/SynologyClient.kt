@@ -187,6 +187,24 @@ class SynologyClient(private val settings: Settings) {
         return SearchResult(list("artists", ::artistOf), list("albums", ::albumOf), list("songs", ::songOf))
     }
 
+    class Playlist(val id: String, val name: String)
+
+    /** Listas de reproducción de Audio Station (personales y compartidas). Método y campos NO verificados contra un NAS real. */
+    suspend fun playlists(): List<Playlist> {
+        if (settings.demo) return emptyList()
+        val d = call("playlist.cgi", "SYNO.AudioStation.Playlist", 3, "list", mapOf("library" to "all", "offset" to "0", "limit" to "500", "sort_by" to "name", "sort_direction" to "ASC"))
+        val a = d.optJSONArray("playlists") ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { Playlist(it.optString("id"), it.optString("name")) }.filter { it.id.isNotEmpty() && it.name.isNotEmpty() }
+    }
+
+    suspend fun playlistSongs(id: String): List<Song> {
+        if (settings.demo) return emptyList()
+        val d = call("playlist.cgi", "SYNO.AudioStation.Playlist", 3, "getinfo", mapOf("id" to id, "library" to "all", "additional" to "songs,song_tag,song_audio", "songs_offset" to "0", "songs_limit" to "1000"))
+        val p = d.optJSONArray("playlists")?.optJSONObject(0) ?: return emptyList()
+        val songs = p.optJSONObject("additional")?.optJSONArray("songs") ?: return emptyList()
+        return (0 until songs.length()).map { songOf(songs.getJSONObject(it)) }
+    }
+
     // --- URLs (llevan el sid; Coil/ExoPlayer las piden directamente) ---
     fun songCoverUrl(id: String) = if (settings.demo) DemoData.songCover(id) else url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getsongcover", "id" to id))
     fun albumCoverUrl(name: String, artist: String) = if (settings.demo) DemoData.albumCover(name) else url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getcover", "album_name" to name, "album_artist_name" to artist))

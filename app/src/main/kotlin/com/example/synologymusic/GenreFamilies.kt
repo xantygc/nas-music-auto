@@ -9,6 +9,7 @@ import java.text.Normalizer
  */
 object GenreFamilies {
     const val OTHER = "Otros"
+    fun families(): List<String> = rules.map { it.family }
 
     private class Rule(val family: String, vararg val keys: String)
 
