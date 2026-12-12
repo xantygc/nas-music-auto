@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -304,6 +305,34 @@ private fun AlbumGridContent(list: List<Album>, onClick: (Album) -> Unit) {
 /** Listado completo de canciones, cargado por páginas de 200 al llegar al final. */
 @Composable
 private fun SongsTab(genre: String?) {
+    var mode by remember { mutableIntStateOf(0) }
+    val labels = listOf("Todas", "Favoritas", "Recientes", "Más escuchadas")
+    Column(Modifier.fillMaxSize()) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            labels.forEachIndexed { i, l -> item { FilterChip(mode == i, { mode = i }, { Text(l) }) } }
+        }
+        if (mode == 0) RemoteSongsTab(genre) else {
+            val v = LocalLibrary.version
+            val list = remember(mode, v) { when (mode) { 1 -> LocalLibrary.favorites(); 2 -> LocalLibrary.recents(); else -> LocalLibrary.top() } }
+            LazyColumn(Modifier.fillMaxSize()) {
+                if (list.isEmpty()) item { Text(if (mode == 1) "Aún no hay favoritas: pulsa el corazón en el reproductor" else "Aún no hay datos: se rellenan al reproducir", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(list.size) { i ->
+                    val s = list[i]
+                    Row(Modifier.fillMaxWidth().clickable { PlayerConnection.play(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) }.padding(start = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cover(client.songCoverUrl(s.id), 48.dp); Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(listOf(s.artist, s.album).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteSongsTab(genre: String?) {
     val items = remember(genre) { mutableStateListOf<Song>() }
     var total by remember(genre) { mutableIntStateOf(-1) }
     var loading by remember(genre) { mutableStateOf(false) }
@@ -552,6 +581,15 @@ private fun FullPlayer(onClose: () -> Unit) {
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        run {
+            val v = LocalLibrary.version
+            val song = item?.let(::songFromItem)
+            val fav = song != null && LocalLibrary.isFavorite(song.id)
+            IconButton({ song?.let { LocalLibrary.toggleFavorite(it) } }, enabled = song != null) {
+                Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (fav) "Quitar de favoritas" else "Añadir a favoritas",
+                    tint = if (fav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         AssistChip({ showQueue = true }, { Text("Cola (${PlayerConnection.queue.size})") }, leadingIcon = { Icon(Icons.Filled.QueueMusic, null, Modifier.size(18.dp)) })
         FilterChip(PlayerConnection.radio, { PlayerConnection.toggleRadio() }, { Text(if (PlayerConnection.radio) "Radio activada: estilo similar" else "Radio por estilo") },
             leadingIcon = { Icon(Icons.Filled.Radio, null, Modifier.size(18.dp)) })

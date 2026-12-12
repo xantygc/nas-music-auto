@@ -33,11 +33,12 @@ import androidx.media3.session.SessionResult
 /** Identificadores del árbol de contenido: root, artists, albums, artist:<n>, album:<artista>|<álbum>, song:<id>@<álbum>. */
 object Ids {
     const val ENQUEUE = "enqueue:"; const val SHUFFLE = "shuffle:"; const val RADIO = "radio:"; const val CMD_RADIO = "com.nasmusicauto.app.TOGGLE_RADIO"; const val CMD_ONCE = "com.nasmusicauto.app.TOGGLE_REPEAT_ONCE"; const val CMD_LIST = "com.nasmusicauto.app.TOGGLE_REPEAT_LIST"
+    const val CMD_FAV = "com.nasmusicauto.app.TOGGLE_FAVORITE"; const val HOME = "home"; const val RECENT = "recent"; const val TOP = "top"; const val FAVS = "favorites"
     const val ROOT = "root"; const val ARTISTS = "artists"; const val ALBUMS = "albums"; const val SONGS = "songs"; const val GENRES = "genres"
     fun genre(name: String) = "genre:" + Uri.encode(name)
     fun artist(name: String) = "artist:" + Uri.encode(name)
     fun album(a: Album) = "album:" + Uri.encode(a.artist) + "|" + Uri.encode(a.name)
-    fun song(s: Song) = "song:" + s.id + "@" + Uri.encode(album(Album(s.album, s.albumArtist)))
+    fun song(s: Song, ctx: String? = null) = "song:" + s.id + "@" + Uri.encode(ctx ?: album(Album(s.album, s.albumArtist)))
     fun parseAlbum(id: String): Album { val (a, n) = id.removePrefix("album:").split("|", limit = 2); return Album(Uri.decode(n), Uri.decode(a)) }
     fun songId(id: String) = id.removePrefix("song:").substringBefore('@')
     fun songAlbumId(id: String) = id.substringAfter('@', "").let { Uri.decode(it) }
@@ -61,7 +62,12 @@ class PlaybackService : MediaLibraryService() {
     private fun button(icon: Int, name: String, cmd: String) =
         CommandButton.Builder(icon).setDisplayName(name).setSessionCommand(SessionCommand(cmd, Bundle.EMPTY)).build()
     private fun radioButton() = button(CommandButton.ICON_SHUFFLE_ON, if (radio) "Radio: activada" else "Radio: desactivada", Ids.CMD_RADIO)
-    private fun buttons() = ImmutableList.of(radioButton(),
+    private fun currentSong(): Song? = session?.player?.currentMediaItem?.let(::songFromItem)
+    private fun favButton(): CommandButton {
+        val fav = currentSong()?.let { LocalLibrary.isFavorite(it.id) } ?: false
+        return button(if (fav) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED, if (fav) "Quitar de favoritas" else "Añadir a favoritas", Ids.CMD_FAV)
+    }
+    private fun buttons() = ImmutableList.of(favButton(), radioButton(),
         button(CommandButton.ICON_REPEAT_ONE, if (songOnce) "Repetir canción: sí" else "Repetir canción: no", Ids.CMD_ONCE),
         button(CommandButton.ICON_REPEAT_ALL, if (listRepeat) "Repetir lista: sí" else "Repetir lista: no", Ids.CMD_LIST))
 
@@ -134,6 +140,41 @@ class PlaybackService : MediaLibraryService() {
         return ordered.take(n).map(::songItem)
     }
 
+    // ---- Reanudar: cola, canción y minuto exactos ----
+    private fun saveState() {
+        val p = session?.player ?: return
+        if (p.mediaItemCount == 0) return
+        val items = (0 until p.mediaItemCount).mapNotNull { songFromItem(p.getMediaItemAt(it)) }
+        if (items.size != p.mediaItemCount) return
+        LocalLibrary.saveSnapshot(items.take(300), p.currentMediaItemIndex.coerceAtMost(299), p.currentPosition)
+    }
+
+    /** Deja la última cola cargada (en pausa y sin red) para que el móvil y el coche muestren lo último que sonaba. */
+    private fun restoreSnapshot(player: Player) {
+        val snap = LocalLibrary.loadSnapshot() ?: return
+        player.setMediaItems(snap.songs.map { songItem(it) }, snap.index.coerceIn(0, snap.songs.lastIndex), snap.positionMs)
+    }
+
+    private fun refreshUris(i: MediaItem) = if (i.mediaId.startsWith("song:")) i.buildUpon().setUri(client.streamUrl(Ids.songId(i.mediaId))).build() else i
+    private var recovering = false
+    private var lastRecovery = 0L
+
+    /** Si falla la reproducción (p. ej. sesión del NAS caducada), renueva la sesión y reintenta una vez cada 20 s. */
+    private fun recoverPlayback() {
+        val now = System.currentTimeMillis()
+        if (recovering || now - lastRecovery < 20_000) return
+        recovering = true; lastRecovery = now
+        scope.launch(Dispatchers.Main) {
+            try {
+                val p = session?.player ?: return@launch
+                val items = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
+                val idx = p.currentMediaItemIndex; val pos = p.currentPosition; val play = p.playWhenReady
+                withContext(Dispatchers.IO) { client.relogin() }
+                p.setMediaItems(items.map(::refreshUris), idx, pos); p.prepare(); p.playWhenReady = play
+            } catch (_: Exception) { } finally { recovering = false }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         Services.init(this)
@@ -148,22 +189,30 @@ class PlaybackService : MediaLibraryService() {
             .setMediaButtonPreferences(buttons()).build()
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                mediaItem?.let { lastItem = it; recent.addLast(Ids.songId(it.mediaId)); while (recent.size > 100) recent.removeFirst() }
+                mediaItem?.let { lastItem = it; recent.addLast(Ids.songId(it.mediaId)); while (recent.size > 100) recent.removeFirst(); songFromItem(it)?.let(LocalLibrary::recordPlay) }
+                publishState(); saveState()
                 if (songOnce) { songOnce = false; applyRepeat(); publishState() }
                 if (radio) topUp()
             }
-            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { if (radio) topUp() }
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { if (radio) topUp(); saveState() }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) saveState() }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { recoverPlayback() }
         })
+        // Guarda el minuto exacto cada 15 s mientras suena
+        scope.launch(Dispatchers.Main) { while (true) { kotlinx.coroutines.delay(15_000); if (player.isPlaying) saveState() } }
+        restoreSnapshot(player)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     /** Al deslizar la app fuera de recientes se detiene la reproducción y se cierra el servicio. */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        saveState()
         pauseAllPlayersAndStopSelf()
     }
 
     override fun onDestroy() {
+        saveState()
         scope.cancel()
         session?.run { player.release(); release() }
         session = null
@@ -175,7 +224,7 @@ class PlaybackService : MediaLibraryService() {
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setSubtitle(subtitle).art(art)
             .setIsBrowsable(true).setIsPlayable(false).setMediaType(type).build()).build()
 
-    private fun songItem(s: Song) = MediaItem.Builder().setMediaId(Ids.song(s))
+    private fun songItem(s: Song, ctx: String? = null) = MediaItem.Builder().setMediaId(Ids.song(s, ctx))
         .setUri(client.streamUrl(s.id))
         .setMediaMetadata(MediaMetadata.Builder().setTitle(s.title).setArtist(s.artist).setAlbumTitle(s.album).setAlbumArtist(s.albumArtist)
             .setTrackNumber(s.track.takeIf { it > 0 }).art(client.songCoverUrl(s.id))
@@ -213,7 +262,9 @@ class PlaybackService : MediaLibraryService() {
     private fun <T> List<T>.pageOf(page: Int, size: Int) = drop(page * size).take(size)
 
     private suspend fun children(parentId: String): List<MediaItem> = when {
-        parentId == Ids.ROOT -> listOf(folder(Ids.ARTISTS, "Artistas"), folder(Ids.ALBUMS, "Álbumes"), folder(Ids.SONGS, "Canciones"), folder(Ids.GENRES, "Géneros"))
+        parentId == Ids.ROOT -> listOf(folder(Ids.HOME, "Inicio"), folder(Ids.ARTISTS, "Artistas"), folder(Ids.ALBUMS, "Álbumes"), folder(Ids.GENRES, "Géneros"))
+        parentId == Ids.HOME -> listOf(folder(Ids.RECENT, "Reciente"), folder(Ids.TOP, "Más escuchado"), folder(Ids.FAVS, "Favoritas"), folder(Ids.SONGS, "Todas las canciones"))
+        parentId == Ids.RECENT || parentId == Ids.TOP || parentId == Ids.FAVS -> listItems("list:$parentId")
         parentId == Ids.ARTISTS -> client.artists().map(::artistItem)
         parentId == Ids.ALBUMS -> client.albums().map(::albumItem)
         parentId == Ids.GENRES -> client.families().map { folder(Ids.genre(it.name), it.name) }
@@ -223,6 +274,21 @@ class PlaybackService : MediaLibraryService() {
         else -> emptyList()
     }
 
+    /** Canciones de las listas locales (recientes, más escuchadas, favoritas), con el contexto de lista para reproducir desde la elegida. */
+    private fun listItems(ctx: String): List<MediaItem> = when (ctx) {
+        "list:" + Ids.RECENT -> LocalLibrary.recents()
+        "list:" + Ids.TOP -> LocalLibrary.top()
+        "list:" + Ids.FAVS -> LocalLibrary.favorites()
+        else -> emptyList()
+    }.map { songItem(it, ctx) }
+
+    /** Busca una canción por su identificador de elemento: en su álbum o en las listas locales. */
+    private suspend fun findSong(songMediaId: String): Song? {
+        val ctx = Ids.songAlbumId(songMediaId)
+        if (ctx.startsWith("album:")) { val a = Ids.parseAlbum(ctx); return client.songs(a.name, a.artist).firstOrNull { it.id == Ids.songId(songMediaId) } }
+        return LocalLibrary.find(Ids.songId(songMediaId))
+    }
+
     private suspend fun searchItems(q: String): List<MediaItem> = client.search(q).let { r ->
         r.songs.map(::songItem) + r.albums.map(::albumItem) + r.artists.map(::artistItem)
     }
@@ -230,7 +296,7 @@ class PlaybackService : MediaLibraryService() {
     private inner class Callback : MediaLibrarySession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
-                .add(SessionCommand(Ids.CMD_RADIO, Bundle.EMPTY)).add(SessionCommand(Ids.CMD_ONCE, Bundle.EMPTY)).add(SessionCommand(Ids.CMD_LIST, Bundle.EMPTY)).build()
+                .add(SessionCommand(Ids.CMD_RADIO, Bundle.EMPTY)).add(SessionCommand(Ids.CMD_ONCE, Bundle.EMPTY)).add(SessionCommand(Ids.CMD_LIST, Bundle.EMPTY)).add(SessionCommand(Ids.CMD_FAV, Bundle.EMPTY)).build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(cmds)
                 .setMediaButtonPreferences(buttons()).build()
         }
@@ -240,8 +306,16 @@ class PlaybackService : MediaLibraryService() {
                 Ids.CMD_RADIO -> setRadio(!radio)
                 Ids.CMD_ONCE -> { songOnce = !songOnce; applyRepeat(); publishState() }
                 Ids.CMD_LIST -> { listRepeat = !listRepeat; applyRepeat(); publishState() }
+                Ids.CMD_FAV -> { currentSong()?.let { LocalLibrary.toggleFavorite(it) }; publishState() }
             }
             return com.google.common.util.concurrent.Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        /** Al conectar el coche (o pulsar play desde fuera) se reanuda donde se dejó: misma canción y mismo minuto. */
+        override fun onPlaybackResumption(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean): ListenableFuture<MediaItemsWithStartPosition> = scope.future {
+            val snap = LocalLibrary.loadSnapshot() ?: throw UnsupportedOperationException("Nada que reanudar")
+            runCatching { client.relogin() }
+            MediaItemsWithStartPosition(snap.songs.map { songItem(it) }, snap.index.coerceIn(0, snap.songs.lastIndex), snap.positionMs)
         }
 
         override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?) =
@@ -303,10 +377,13 @@ class PlaybackService : MediaLibraryService() {
                     }
                     id.startsWith(Ids.RADIO) -> {
                         val songId = id.removePrefix(Ids.RADIO)
-                        val a = Ids.parseAlbum(Ids.songAlbumId(songId))
-                        val seed = client.songs(a.name, a.artist).firstOrNull { it.id == Ids.songId(songId) }?.let(::songItem)
+                        val seed = findSong(songId)?.let { songItem(it) }
                         setRadio(true)
                         MediaItemsWithStartPosition(listOfNotNull(seed), 0, 0)
+                    }
+                    mediaItems.size == 1 && id.startsWith("song:") && Ids.songAlbumId(id).startsWith("list:") -> {
+                        val items = listItems(Ids.songAlbumId(id))
+                        MediaItemsWithStartPosition(items, items.indexOfFirst { Ids.songId(it.mediaId) == Ids.songId(id) }.coerceAtLeast(0), start)
                     }
                     id.startsWith(Ids.SHUFFLE) -> MediaItemsWithStartPosition(songsFor(id.removePrefix(Ids.SHUFFLE)).shuffled(), 0, 0)
                     mediaItems.size == 1 && id.startsWith("genre:") -> MediaItemsWithStartPosition(songsFor(id), 0, 0)

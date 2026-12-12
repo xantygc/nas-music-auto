@@ -216,6 +216,9 @@ class SynologyClient(private val settings: Settings) {
         out
     }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
+    /** Nueva sesión del NAS (p. ej. al reanudar tras mucho tiempo, cuando el sid puede haber caducado). */
+    suspend fun relogin() { sid = null; if (!settings.demo) login() }
+
     suspend fun ensureSession() { if (sid == null) login() }
     fun logout() { sid = null; familiesCache = null }
 }
@@ -224,6 +227,7 @@ object Services {
     lateinit var settings: Settings
     lateinit var client: SynologyClient
     fun init(ctx: android.content.Context) {
+        LocalLibrary.init(ctx)
         if (!::settings.isInitialized) { settings = Settings(ctx.applicationContext); client = SynologyClient(settings) }
     }
 }
