@@ -484,12 +484,22 @@ class PlaybackService : MediaLibraryService() {
 
         /** Resuelve lo que pide el controlador: canción suelta -> álbum completo, álbum/artista -> sus canciones, voz -> resultados de búsqueda. */
         override fun onSetMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<MediaItemsWithStartPosition> = scope.future {
+            sanitize(resolveSet(mediaSession, mediaItems, startIndex, startPositionMs))
+        }
+
+        /** Nunca se entrega al reproductor un elemento sin URI (carpetas, álbumes sin resolver…): ExoPlayer se cerraría con un NullPointerException. */
+        private fun sanitize(r: MediaItemsWithStartPosition): MediaItemsWithStartPosition {
+            val ok = r.mediaItems.map(::refreshed).filter { it.localConfiguration != null }
+            return MediaItemsWithStartPosition(ok, if (ok.isEmpty()) 0 else r.startIndex.coerceIn(0, ok.lastIndex), r.startPositionMs)
+        }
+
+        private suspend fun resolveSet(mediaSession: MediaSession, mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): MediaItemsWithStartPosition {
             val first = mediaItems.getOrNull(startIndex.coerceAtLeast(0))
             val query = first?.requestMetadata?.searchQuery
             val id = first?.mediaId.orEmpty()
             val start = if (startPositionMs == C.TIME_UNSET) 0L else startPositionMs
             if (!id.startsWith(Ids.RADIO) && !id.startsWith(Ids.ENQUEUE) && radio) setRadio(false)
-            try {
+            return try {
                 when {
                     id.startsWith(Ids.ENQUEUE) -> {
                         val add = songsFor(id.removePrefix(Ids.ENQUEUE))
@@ -543,7 +553,7 @@ class PlaybackService : MediaLibraryService() {
                         else -> listOf(refreshed(i))
                     }
                 } catch (e: Exception) { listOf(refreshed(i)) }
-            }.toMutableList()
+            }.map(::refreshed).filter { it.localConfiguration != null }.toMutableList()
         }
 
         private fun refreshed(i: MediaItem) = if (i.mediaId.startsWith("song:")) i.buildUpon().setUri(client.streamUrl(Ids.songId(i.mediaId))).build() else i
