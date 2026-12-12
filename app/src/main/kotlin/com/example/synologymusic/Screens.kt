@@ -448,7 +448,7 @@ private fun GenreScreen(genre: String, onAlbum: (Album) -> Unit) = Loadable("gen
 @Composable
 private fun AlbumsTab(genre: String?, onClick: (Album) -> Unit) = ProgressiveLoadable<Album>("albums:$genre", { emit -> client.albumsProgressive(genre, emit) }) { list ->
     var total by remember(genre) { mutableIntStateOf(-1) }
-    LaunchedEffect(genre, list.size) { if (genre != null && total < 0) total = attempt { client.albums().size }.getOrDefault(-1) }
+    LaunchedEffect(genre) { if (genre != null && total < 0) total = attempt { client.albums().size }.getOrDefault(-1) }
     var sort by remember { mutableIntStateOf(0) }
     var decade by remember { mutableStateOf<Int?>(null) }
     val decades = list.filter { it.year > 0 }.map { it.year / 10 * 10 }.distinct().sortedDescending()
@@ -569,7 +569,7 @@ private fun FullPlayer(onClose: () -> Unit) {
     val item = PlayerConnection.current
     var pos by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(PlayerConnection.isPlaying, dragging) { while (!dragging) { pos = PlayerConnection.positionMs; delay(500) } }
+    LaunchedEffect(PlayerConnection.isPlaying, dragging) { if (!dragging) pos = PlayerConnection.positionMs; while (!dragging && PlayerConnection.isPlaying) { delay(500); pos = PlayerConnection.positionMs } }
     val dur = PlayerConnection.durationMs
     var showQueue by remember { mutableStateOf(false) }
     var artistView by remember { mutableStateOf<String?>(null) }

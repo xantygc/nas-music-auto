@@ -60,12 +60,14 @@ object LocalLibrary {
     class Snapshot(val songs: List<Song>, val index: Int, val positionMs: Long)
     fun saveSnapshot(songs: List<Song>, index: Int, positionMs: Long) {
         if (songs.isEmpty()) { p.edit().remove("snapshot").apply(); return }
-        p.edit().putString("snapshot", JSONObject().put("songs", JSONArray(songs.map(::jsonOf))).put("index", index).put("pos", positionMs).toString()).apply()
+        p.edit().putString("snapshot", JSONObject().put("songs", JSONArray(songs.map(::jsonOf))).put("index", index).put("pos", positionMs).toString()).putInt("snap_index", index).putLong("snap_pos", positionMs).apply()
     }
+    /** Guardado barato (solo índice y minuto) para el latido periódico: evita reserializar toda la cola. */
+    fun savePosition(index: Int, positionMs: Long) { p.edit().putInt("snap_index", index).putLong("snap_pos", positionMs).apply() }
     fun loadSnapshot(): Snapshot? = runCatching {
         val o = JSONObject(p.getString("snapshot", null) ?: return null)
         val a = o.getJSONArray("songs")
-        Snapshot((0 until a.length()).map { songOf(a.getJSONObject(it)) }, o.getInt("index"), o.getLong("pos")).takeIf { it.songs.isNotEmpty() }
+        Snapshot((0 until a.length()).map { songOf(a.getJSONObject(it)) }, p.getInt("snap_index", o.getInt("index")), p.getLong("snap_pos", o.getLong("pos"))).takeIf { it.songs.isNotEmpty() }
     }.getOrNull()
 }
 

@@ -141,6 +141,22 @@ class PlaybackService : MediaLibraryService() {
     }
 
     // ---- Reanudar: cola, canción y minuto exactos ----
+    private var saveJob: kotlinx.coroutines.Job? = null
+    private var tickJob: kotlinx.coroutines.Job? = null
+
+    /** Cambios de cola: guarda la cola completa una vez, 2 s después del último cambio (evita reescribirla por cada canción añadida). */
+    private fun scheduleSave() {
+        saveJob?.cancel()
+        saveJob = scope.launch(Dispatchers.Main) { kotlinx.coroutines.delay(2_000); saveState() }
+    }
+
+    /** Solo posición: barato, para transiciones, pausas y el latido de reproducción. */
+    private fun savePosition() {
+        val p = session?.player ?: return
+        if (p.mediaItemCount == 0) return
+        LocalLibrary.savePosition(p.currentMediaItemIndex, p.currentPosition)
+    }
+
     private fun saveState() {
         val p = session?.player ?: return
         if (p.mediaItemCount == 0) return
@@ -183,6 +199,8 @@ class PlaybackService : MediaLibraryService() {
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            // Buffer más largo (60-120 s): menos despertares de la radio WiFi/móvil; en audio ocupa pocos MB.
+            .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(60_000, 120_000, 2_500, 5_000).build())
             .build()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaLibrarySession.Builder(this, player, Callback()).setSessionActivity(open)
@@ -190,16 +208,19 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 mediaItem?.let { lastItem = it; recent.addLast(Ids.songId(it.mediaId)); while (recent.size > 100) recent.removeFirst(); songFromItem(it)?.let(LocalLibrary::recordPlay) }
-                publishState(); saveState()
+                publishState(); savePosition()
                 if (songOnce) { songOnce = false; applyRepeat(); publishState() }
                 if (radio) topUp()
             }
-            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { if (radio) topUp(); saveState() }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) saveState() }
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { if (radio) topUp(); scheduleSave() }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                savePosition()
+                // El latido de 15 s solo existe mientras suena: en pausa no se despierta la CPU.
+                tickJob?.cancel()
+                if (isPlaying) tickJob = scope.launch(Dispatchers.Main) { while (true) { kotlinx.coroutines.delay(15_000); savePosition() } }
+            }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { recoverPlayback() }
         })
-        // Guarda el minuto exacto cada 15 s mientras suena
-        scope.launch(Dispatchers.Main) { while (true) { kotlinx.coroutines.delay(15_000); if (player.isPlaying) saveState() } }
         restoreSnapshot(player)
     }
 
