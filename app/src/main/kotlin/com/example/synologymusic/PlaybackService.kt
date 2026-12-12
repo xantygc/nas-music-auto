@@ -243,8 +243,35 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- Construcción de MediaItems ----
     private fun folder(id: String, title: String, subtitle: String? = null, art: String? = null, type: Int = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED) = MediaItem.Builder().setMediaId(id)
-        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setSubtitle(subtitle).art(art)
-            .setIsBrowsable(true).setIsPlayable(false).setMediaType(type).build()).build()
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setSubtitle(subtitle).art(art).also { b ->
+            // Carpetas sin carátula (letras, Inicio, Reciente…): icono propio en vez del genérico de Android Auto.
+            if (art == null) glyphFor(id, title)?.let { b.setArtworkData(glyphPng(it), MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+        }.setIsBrowsable(true).setIsPlayable(false).setMediaType(type).build()).build()
+
+    private fun glyphFor(id: String, title: String): String? = when {
+        id.startsWith("letter:") -> title
+        id == Ids.HOME -> "🏠"; id == Ids.ARTISTS -> "🎤"; id == Ids.ALBUMS -> "💿"; id == Ids.GENRES -> "🎸"
+        id == Ids.RECENT -> "🕘"; id == Ids.TOP -> "🔥"; id == Ids.FAVS -> "❤"; id == Ids.PLAYLISTS -> "📋"; id == Ids.SONGS -> "🎵"
+        id.startsWith("genre:") -> title.take(1).uppercase()
+        id.startsWith(Ids.PLAYLIST) -> "📋"
+        else -> null
+    }
+
+    /** Icono cuadrado (letra o símbolo grande sobre fondo de color), generado y guardado en memoria por símbolo. */
+    private fun glyphPng(g: String): ByteArray = glyphCache.getOrPut(g) {
+        val size = 256
+        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val hue = ((g.hashCode() and 0x7fffffff) % 12) * 30f
+        c.drawColor(android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.55f, 0.45f)))
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE; textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; textSize = if (g.length <= 1 && g[0].code < 0x2000) size * 0.62f else size * 0.5f
+        }
+        c.drawText(g, size / 2f, size / 2f - (paint.descent() + paint.ascent()) / 2f, paint)
+        java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }.toByteArray()
+    }
+    private val glyphCache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
 
     private fun songItem(s: Song, ctx: String? = null) = MediaItem.Builder().setMediaId(Ids.song(s, ctx))
         .setUri(client.streamUrl(s.id))
