@@ -248,28 +248,52 @@ class PlaybackService : MediaLibraryService() {
             if (art == null) glyphFor(id, title)?.let { b.setArtworkData(glyphPng(it), MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
         }.setIsBrowsable(true).setIsPlayable(false).setMediaType(type).build()).build()
 
+    /** Letras en grande para las carpetas por letra y símbolos dibujados (sin emojis) para el resto. */
     private fun glyphFor(id: String, title: String): String? = when {
         id.startsWith("letter:") -> title
-        id == Ids.HOME -> "🏠"; id == Ids.ARTISTS -> "🎤"; id == Ids.ALBUMS -> "💿"; id == Ids.GENRES -> "🎸"
-        id == Ids.RECENT -> "🕘"; id == Ids.TOP -> "🔥"; id == Ids.FAVS -> "❤"; id == Ids.PLAYLISTS -> "📋"; id == Ids.SONGS -> "🎵"
+        id == Ids.HOME -> "#home"; id == Ids.ARTISTS -> "#mic"; id == Ids.ALBUMS -> "#disc"; id == Ids.GENRES -> "#bars"
+        id == Ids.RECENT -> "#clock"; id == Ids.TOP -> "#star"; id == Ids.FAVS -> "#heart"; id == Ids.PLAYLISTS -> "#list"; id == Ids.SONGS -> "#note"
         id.startsWith("genre:") -> title.take(1).uppercase()
-        id.startsWith(Ids.PLAYLIST) -> "📋"
+        id.startsWith(Ids.PLAYLIST) -> "#list"
         else -> null
     }
 
-    /** Icono cuadrado (letra o símbolo grande sobre fondo de color), generado y guardado en memoria por símbolo. */
+    /** Icono cuadrado generado y guardado en memoria: letra grande o símbolo dibujado, en blanco sobre un fondo de color. */
     private fun glyphPng(g: String): ByteArray = glyphCache.getOrPut(g) {
         val size = 256
         val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(bmp)
         val hue = ((g.hashCode() and 0x7fffffff) % 12) * 30f
         c.drawColor(android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.55f, 0.45f)))
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE; textAlign = android.graphics.Paint.Align.CENTER
-            typeface = android.graphics.Typeface.DEFAULT_BOLD; textSize = if (g.length <= 1 && g[0].code < 0x2000) size * 0.62f else size * 0.5f
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+        if (g.startsWith("#")) drawSymbol(c, g.drop(1), size.toFloat(), paint)
+        else {
+            paint.textAlign = android.graphics.Paint.Align.CENTER; paint.typeface = android.graphics.Typeface.DEFAULT_BOLD; paint.textSize = size * 0.62f
+            c.drawText(g, size / 2f, size / 2f - (paint.descent() + paint.ascent()) / 2f, paint)
         }
-        c.drawText(g, size / 2f, size / 2f - (paint.descent() + paint.ascent()) / 2f, paint)
         java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }.toByteArray()
+    }
+
+    private fun drawSymbol(c: android.graphics.Canvas, kind: String, s: Float, p: android.graphics.Paint) {
+        val m = s * 0.22f; val w = s - 2 * m; val cx = s / 2; val cy = s / 2
+        val stroke = android.graphics.Paint(p).apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = s * 0.06f; strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND }
+        val path = android.graphics.Path()
+        when (kind) {
+            "home" -> { path.moveTo(cx, m); path.lineTo(s - m, cy); path.lineTo(s - m - w * 0.12f, cy); path.lineTo(s - m - w * 0.12f, s - m); path.lineTo(m + w * 0.12f, s - m); path.lineTo(m + w * 0.12f, cy); path.lineTo(m, cy); path.close(); c.drawPath(path, p) }
+            "mic" -> { c.drawRoundRect(cx - w * 0.17f, m, cx + w * 0.17f, cy + w * 0.1f, w * 0.17f, w * 0.17f, p)
+                c.drawArc(cx - w * 0.32f, cy - w * 0.25f, cx + w * 0.32f, cy + w * 0.3f, 0f, 180f, false, stroke)
+                c.drawLine(cx, cy + w * 0.3f, cx, s - m, stroke); c.drawLine(cx - w * 0.2f, s - m, cx + w * 0.2f, s - m, stroke) }
+            "disc" -> { c.drawCircle(cx, cy, w / 2, p); val hole = android.graphics.Paint(p).apply { color = android.graphics.Color.argb(160, 0, 0, 0) }; c.drawCircle(cx, cy, w * 0.14f, hole); c.drawCircle(cx, cy, w * 0.36f, stroke.apply { alpha = 90 }) }
+            "bars" -> { val bw = w * 0.2f; listOf(0.55f, 1f, 0.75f).forEachIndexed { i, h -> val x = m + i * (bw + w * 0.2f); c.drawRoundRect(x, s - m - w * h, x + bw, s - m, bw / 3, bw / 3, p) } }
+            "clock" -> { c.drawCircle(cx, cy, w / 2, stroke); c.drawLine(cx, cy, cx, cy - w * 0.3f, stroke); c.drawLine(cx, cy, cx + w * 0.22f, cy + w * 0.1f, stroke) }
+            "star" -> { for (i in 0 until 10) { val r = if (i % 2 == 0) w / 2 else w * 0.2f; val a = Math.toRadians(-90.0 + i * 36.0); val x = (cx + r * Math.cos(a)).toFloat(); val y = (cy + r * Math.sin(a)).toFloat(); if (i == 0) path.moveTo(x, y) else path.lineTo(x, y) }; path.close(); c.drawPath(path, p) }
+            "heart" -> { path.moveTo(cx, s - m); path.cubicTo(m - w * 0.2f, cy + w * 0.1f, m + w * 0.05f, m - w * 0.1f, cx, m + w * 0.25f); path.cubicTo(s - m - w * 0.05f, m - w * 0.1f, s - m + w * 0.2f, cy + w * 0.1f, cx, s - m); path.close(); c.drawPath(path, p) }
+            "list" -> { for (i in 0 until 3) { val y = m + w * (0.15f + i * 0.35f); c.drawCircle(m + w * 0.06f, y, w * 0.06f, p); c.drawLine(m + w * 0.22f, y, s - m, y, stroke) } }
+            else -> { // nota musical
+                c.drawOval(m + w * 0.02f, s - m - w * 0.3f, m + w * 0.42f, s - m, p)
+                c.drawRect(m + w * 0.36f, m, m + w * 0.46f, s - m - w * 0.15f, p)
+                path.moveTo(m + w * 0.46f, m); path.cubicTo(s - m, m + w * 0.1f, s - m, m + w * 0.4f, s - m - w * 0.05f, m + w * 0.5f); path.lineTo(s - m - w * 0.05f, m + w * 0.32f); path.cubicTo(s - m - w * 0.1f, m + w * 0.25f, m + w * 0.6f, m + w * 0.25f, m + w * 0.46f, m + w * 0.25f); path.close(); c.drawPath(path, p) }
+        }
     }
     private val glyphCache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
 
