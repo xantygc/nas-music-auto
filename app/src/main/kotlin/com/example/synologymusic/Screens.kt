@@ -120,7 +120,7 @@ fun LoginScreen(onDone: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = { Services.setOffline(true); onDone() }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (Downloads.hasAny()) "Entrar en modo sin conexión (${Downloads.all().size} canciones descargadas)" else "Entrar en modo sin conexión (aún no hay descargas)") }
+            Text("Entrar en modo sin conexión") }
         TextButton(onClick = { s.demo = true; client.logout(); onDone() }, modifier = Modifier.fillMaxWidth()) { Text("Probar sin NAS (modo demostración)") }
     }
 }
