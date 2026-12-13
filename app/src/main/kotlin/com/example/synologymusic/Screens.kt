@@ -183,7 +183,7 @@ fun MainScreen(onLogout: () -> Unit) {
                 }
             }
         }
-        if (showPlayer) FullPlayer(onClose = { showPlayer = false })
+        if (showPlayer) FullPlayer(onClose = { showPlayer = false }, onAlbum = { a -> showPlayer = false; stack += Route.AlbumR(a) })
     }
 }
 
@@ -718,7 +718,7 @@ private fun MiniPlayer(onOpen: () -> Unit) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun FullPlayer(onClose: () -> Unit) {
+private fun FullPlayer(onClose: () -> Unit, onAlbum: (Album) -> Unit) {
     val item = PlayerConnection.current
     var pos by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
@@ -727,7 +727,7 @@ private fun FullPlayer(onClose: () -> Unit) {
     var showQueue by remember { mutableStateOf(false) }
     var artistView by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = artistView != null) { artistView = null }
-    artistView?.let { ArtistPanel(it) { artistView = null }; return }
+    artistView?.let { ArtistPanel(it, onAlbum = onAlbum) { artistView = null }; return }
     BackHandler(enabled = showQueue) { showQueue = false }
     if (showQueue) { QueuePanel { showQueue = false }; return }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -782,7 +782,7 @@ private fun FullPlayer(onClose: () -> Unit) {
 
 /** Álbumes del artista que suena, con opciones para añadirlos a la cola sin cortar la reproducción. */
 @Composable
-private fun ArtistPanel(artist: String, onBack: () -> Unit) {
+private fun ArtistPanel(artist: String, onAlbum: (Album) -> Unit, onBack: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -799,7 +799,7 @@ private fun ArtistPanel(artist: String, onBack: () -> Unit) {
                     }
                 }
                 items(albums, key = { it.artist + "|" + it.name }) { a ->
-                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable { onAlbum(a) }.padding(start = 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Cover(client.albumCoverUrl(a.name, a.artist), 56.dp); Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
                             Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
