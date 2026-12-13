@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -558,10 +559,17 @@ private fun <T> androidx.compose.foundation.lazy.LazyListScope.itemsIndexed(list
     items(list.size) { row(it, list[it]) }
 
 @Composable
-private fun SongRow(s: Song, n: Int, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-    Text("${s.track.takeIf { it > 0 } ?: n}", Modifier.width(32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun SongRow(s: Song, n: Int, onClick: () -> Unit) {
+    val playing = PlayerConnection.current?.mediaId?.let { Ids.songId(it) == s.id } == true
+    SongRowContent(s, n, playing, onClick)
+}
+
+@Composable
+private fun SongRowContent(s: Song, n: Int, playing: Boolean, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (playing) Box(Modifier.width(32.dp)) { Icon(Icons.Filled.GraphicEq, "Sonando", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+    else Text("${s.track.takeIf { it > 0 } ?: n}", Modifier.width(32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     Column(Modifier.weight(1f)) {
-        Text(s.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(s.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
         Text(s.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (s.durationMs > 0) Text(fmt(s.durationMs), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -606,15 +614,24 @@ private fun SearchTab(onArtist: (Artist) -> Unit, onAlbum: (Album) -> Unit) {
 @Composable
 private fun MiniPlayer(onOpen: () -> Unit) {
     val item = PlayerConnection.current ?: return
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-        .clickable(onClick = onOpen).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Cover(artOf(item.mediaMetadata) ?: "", 44.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(item.mediaMetadata.title?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-            Text(item.mediaMetadata.artist?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var pos by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(PlayerConnection.isPlaying, item.mediaId) { pos = PlayerConnection.positionMs; while (PlayerConnection.isPlaying) { delay(1000); pos = PlayerConnection.positionMs } }
+    val dur = PlayerConnection.durationMs
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Cover(artOf(item.mediaMetadata) ?: "", 44.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(item.mediaMetadata.title?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                Text(item.mediaMetadata.artist?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton({ haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); PlayerConnection.toggle() }) { Icon(if (PlayerConnection.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (PlayerConnection.isPlaying) "Pausar" else "Reproducir") }
+            IconButton(PlayerConnection::next) { Icon(Icons.Filled.SkipNext, "Siguiente") }
         }
-        IconButton(PlayerConnection::toggle) { Icon(if (PlayerConnection.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Reproducir/pausar") }
+        // Progreso fino en la parte inferior, como en las apps de música de referencia
+        LinearProgressIndicator(progress = { if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f },
+            modifier = Modifier.fillMaxWidth().height(2.dp), color = MaterialTheme.colorScheme.primary, trackColor = androidx.compose.ui.graphics.Color.Transparent, drawStopIndicator = {})
     }
 }
 
@@ -634,9 +651,9 @@ private fun FullPlayer(onClose: () -> Unit) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth()) { IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Cerrar", Modifier.size(32.dp)) } }
         Spacer(Modifier.weight(1f))
-        CoverImage(item?.mediaMetadata?.let { artOf(it) } ?: "", Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+        CoverImage(item?.mediaMetadata?.let { artOf(it) } ?: "", Modifier.fillMaxWidth().aspectRatio(1f).shadow(20.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
         Spacer(Modifier.height(28.dp))
-        Text(item?.mediaMetadata?.title?.toString().orEmpty(), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
+        Text(item?.mediaMetadata?.title?.toString().orEmpty(), style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
         val artistName = (item?.mediaMetadata?.albumArtist ?: item?.mediaMetadata?.artist)?.toString().orEmpty()
         Text(item?.mediaMetadata?.artist?.toString().orEmpty(), color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.fillMaxWidth().clickable(enabled = artistName.isNotEmpty()) { artistView = artistName })
@@ -652,7 +669,8 @@ private fun FullPlayer(onClose: () -> Unit) {
                     tint = if (PlayerConnection.repeatOnce) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(PlayerConnection::previous) { Icon(Icons.Filled.SkipPrevious, "Anterior", Modifier.size(40.dp)) }
-            FilledIconButton(PlayerConnection::toggle, Modifier.size(72.dp)) { Icon(if (PlayerConnection.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Reproducir/pausar", Modifier.size(40.dp)) }
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+            FilledIconButton({ haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); PlayerConnection.toggle() }, Modifier.size(76.dp)) { Icon(if (PlayerConnection.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Reproducir/pausar", Modifier.size(40.dp)) }
             IconButton(PlayerConnection::next) { Icon(Icons.Filled.SkipNext, "Siguiente", Modifier.size(40.dp)) }
             IconButton(PlayerConnection::toggleRepeatList) {
                 Icon(Icons.Filled.Repeat, "Repetir lista",
