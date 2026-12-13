@@ -171,7 +171,7 @@ fun MainScreen(onLogout: () -> Unit) {
                     is Route.ArtistR -> AlbumGrid(load = { client.albums(r.name) }, key = r.name) { stack += Route.AlbumR(it) }
                     is Route.AlbumR -> AlbumScreen(r.album)
                     is Route.GenreR -> GenreScreen(r.name) { stack += Route.AlbumR(it) }
-                    Route.DownloadsR -> DownloadsScreen(onExitOffline = onLogout)
+                    Route.DownloadsR -> DownloadsScreen(onExitOffline = onLogout, onAlbum = { stack += Route.AlbumR(it) })
                     is Route.SongsR -> SongsTab(null, r.mode)
                     null -> when (tab) {
                         0 -> HomeTab(onSongs = { stack += Route.SongsR(it) }, onDownloads = { stack += Route.DownloadsR })
@@ -304,7 +304,7 @@ private fun DownloadProgress() {
 
 /** Descargas: espacio usado, álbumes guardados (con opción de borrarlos) y salida del modo sin conexión. */
 @Composable
-private fun DownloadsScreen(onExitOffline: () -> Unit) {
+private fun DownloadsScreen(onExitOffline: () -> Unit, onAlbum: (Album) -> Unit) {
     val v = Downloads.version
     val songs = remember(v) { Downloads.all() }
     val albums = remember(songs) { songs.groupBy { it.album to it.albumArtist.ifEmpty { it.artist } }.entries.sortedBy { it.key.first.lowercase() } }
@@ -322,7 +322,7 @@ private fun DownloadsScreen(onExitOffline: () -> Unit) {
         if (songs.isEmpty()) item { Text("Aún no hay música descargada.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(albums.size) { i ->
             val (key, list) = albums[i].let { it.key to it.value }
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clickable { onAlbum(Album(key.first, key.second)) }.padding(start = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Cover(client.albumCoverUrl(key.first, key.second), 48.dp); Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(key.first, maxLines = 1, overflow = TextOverflow.Ellipsis)
