@@ -37,6 +37,7 @@ object PlayerConnection : Player.Listener {
         val ctx = activityCtx.applicationContext
         val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
         val f = MediaController.Builder(ctx, token).setListener(object : MediaController.Listener {
+            override fun onDisconnected(controller: MediaController) { this@PlayerConnection.controller = null; current = null; isPlaying = false; queue.clear() }
             override fun onExtrasChanged(controller: MediaController, extras: android.os.Bundle) { radio = extras.getBoolean("radio"); radioError = extras.getString("radio_error"); repeatOnce = extras.getBoolean("repeat_once"); repeatList = extras.getBoolean("repeat_list") }
         }).buildAsync()
         f.addListener({
