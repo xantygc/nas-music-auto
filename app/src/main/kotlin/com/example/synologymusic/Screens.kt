@@ -132,6 +132,7 @@ private sealed interface Route {
     data class AlbumR(val album: Album) : Route
     data class GenreR(val name: String) : Route
     data object DownloadsR : Route
+    data class SongsR(val mode: Int) : Route
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -148,8 +149,8 @@ fun MainScreen(onLogout: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Scaffold(containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                TopAppBar(title = { Text(when (top) { is Route.ArtistR -> top.name; is Route.AlbumR -> top.album.name; is Route.GenreR -> top.name; Route.DownloadsR -> "Descargas"
-                    null -> listOf("Artistas", "Álbumes", "Canciones", "Estilos", "Buscar")[tab] }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                TopAppBar(title = { Text(when (top) { is Route.ArtistR -> top.name; is Route.AlbumR -> top.album.name; is Route.GenreR -> top.name; Route.DownloadsR -> "Descargas"; is Route.SongsR -> "Canciones"
+                    null -> listOf("Inicio", "Artistas", "Álbumes", "Estilos", "Buscar")[tab] }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { if (top != null) IconButton({ stack.removeLast() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") } },
                     actions = { if (top == null) IconButton({ stack += Route.DownloadsR }) { Icon(Icons.Filled.Download, "Descargas") }; if (top == null && !Services.settings.offline) IconButton({ client.resetFamilies(); ListCache.clear() }) { Icon(Icons.Filled.Refresh, "Actualizar listados") }; if (top == null) IconButton(onLogout) { Icon(Icons.AutoMirrored.Filled.Logout, "Cerrar sesión") } },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
@@ -158,7 +159,7 @@ fun MainScreen(onLogout: () -> Unit) {
                 Column {
                     if (PlayerConnection.current != null) MiniPlayer(onOpen = { showPlayer = true })
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        listOf(Icons.Filled.Person to "Artistas", Icons.Filled.Album to "Álbumes", Icons.Filled.MusicNote to "Canciones", Icons.Filled.Category to "Estilos", Icons.Filled.Search to "Buscar").forEachIndexed { i, (ic, label) ->
+                        listOf(Icons.Filled.Home to "Inicio", Icons.Filled.Person to "Artistas", Icons.Filled.Album to "Álbumes", Icons.Filled.Category to "Estilos", Icons.Filled.Search to "Buscar").forEachIndexed { i, (ic, label) ->
                             NavigationBarItem(selected = tab == i, onClick = { tab = i; stack.clear() }, icon = { Icon(ic, label) }, label = { Text(label) })
                         }
                     }
@@ -170,10 +171,11 @@ fun MainScreen(onLogout: () -> Unit) {
                     is Route.AlbumR -> AlbumScreen(r.album)
                     is Route.GenreR -> GenreScreen(r.name) { stack += Route.AlbumR(it) }
                     Route.DownloadsR -> DownloadsScreen(onExitOffline = onLogout)
+                    is Route.SongsR -> SongsTab(null, r.mode)
                     null -> when (tab) {
-                        0 -> Column { GenreFilter(genre) { genre = it }; ArtistList(genre) { stack += Route.ArtistR(it.name) } }
-                        1 -> Column { GenreFilter(genre) { genre = it }; AlbumsTab(genre) { stack += Route.AlbumR(it) } }
-                        2 -> Column { GenreFilter(genre) { genre = it }; SongsTab(genre) }
+                        0 -> HomeTab(onSongs = { stack += Route.SongsR(it) }, onDownloads = { stack += Route.DownloadsR })
+                        1 -> Column { GenreFilter(genre) { genre = it }; ArtistList(genre) { stack += Route.ArtistR(it.name) } }
+                        2 -> Column { GenreFilter(genre) { genre = it }; AlbumsTab(genre) { stack += Route.AlbumR(it) } }
                         3 -> GenreList { stack += Route.GenreR(it) }
                         else -> SearchTab(onArtist = { stack += Route.ArtistR(it.name) }, onAlbum = { stack += Route.AlbumR(it) })
                     }
@@ -211,6 +213,67 @@ private fun <T> Loadable(key: Any, load: suspend () -> T, content: @Composable (
                 OfflineOffer()
             }
         })
+    }
+}
+
+/** Inicio: lo último escuchado, lo más escuchado y las favoritas (datos del móvil), radio desde lo último y accesos rápidos; igual que en el coche. */
+@Composable
+private fun HomeTab(onSongs: (Int) -> Unit, onDownloads: () -> Unit) {
+    val v = LocalLibrary.version
+    val off = Services.settings.offline
+    fun keep(l: List<Song>) = l.filter { !off || Downloads.isDownloaded(it.id) }
+    val recent = remember(v, off, PlayerConnection.current) { keep(LocalLibrary.recents()) }
+    val top = remember(v, off, PlayerConnection.current) { keep(LocalLibrary.top()) }
+    val favs = remember(v, off) { keep(LocalLibrary.favorites()) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        recent.firstOrNull()?.let { last ->
+            item {
+                Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer)
+                    .clickable { PlayerConnection.startRadio(Ids.song(last), last.title, last.artist, client.songCoverUrl(last.id)) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Radio, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("Radio", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        Text("Desde «${last.title}»", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        homeSection("Reciente", recent, 2, onSongs)
+        homeSection("Más escuchado", top, 3, onSongs)
+        homeSection("Favoritas", favs, 1, onSongs)
+        if (recent.isEmpty() && top.isEmpty() && favs.isEmpty())
+            item { Text("Aquí aparecerán lo último que escuches, lo más escuchado y tus favoritas (con el corazón del reproductor).", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { HomeLink(Icons.Filled.MusicNote, "Todas las canciones") { onSongs(0) } }
+        item { HomeLink(Icons.Filled.Download, "Descargas") { onDownloads() } }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(title: String, songs: List<Song>, mode: Int, onAll: (Int) -> Unit) {
+    if (songs.isEmpty()) return
+    item {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            TextButton({ onAll(mode) }) { Text("Ver todo") }
+        }
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(songs.take(12).size) { i ->
+                val s = songs[i]
+                Column(Modifier.width(132.dp).clip(RoundedCornerShape(8.dp)).clickable { PlayerConnection.play(Ids.song(s), s.title, s.artist, client.songCoverUrl(s.id)) }) {
+                    Cover(client.songCoverUrl(s.id), 132.dp, RoundedCornerShape(8.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    Text(s.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeLink(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(16.dp)); Text(text, Modifier.weight(1f))
+        Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -378,8 +441,8 @@ private fun AlbumGridContent(list: List<Album>, onClick: (Album) -> Unit) {
 
 /** Listado completo de canciones, cargado por páginas de 200 al llegar al final. */
 @Composable
-private fun SongsTab(genre: String?) {
-    var mode by remember { mutableIntStateOf(0) }
+private fun SongsTab(genre: String?, initialMode: Int = 0) {
+    var mode by remember { mutableIntStateOf(initialMode) }
     val labels = listOf("Todas", "Favoritas", "Recientes", "Más escuchadas")
     Column(Modifier.fillMaxSize()) {
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
