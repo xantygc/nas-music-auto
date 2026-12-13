@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
                         dismissButton = { androidx.compose.material3.TextButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(text)) }) { androidx.compose.material3.Text("Copiar error") } })
                 }
                 var loggedIn by remember { mutableStateOf(Services.settings.isConfigured) }
-                if (loggedIn) MainScreen(onLogout = { Services.settings.clear(); Services.client.logout(); loggedIn = false })
+                if (loggedIn) MainScreen(onLogout = { if (Services.settings.offline) Services.setOffline(false) else { Services.settings.clear(); Services.client.logout() }; loggedIn = false })
                 else LoginScreen(onDone = { loggedIn = true })
             }
         }

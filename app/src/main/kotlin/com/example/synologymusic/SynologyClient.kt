@@ -25,7 +25,7 @@ data class SearchResult(val artists: List<Artist>, val albums: List<Album>, val 
 
 class Family(val name: String, val genres: List<String>)
 
-class SynologyException(message: String, val code: Int = 0) : Exception(message)
+class SynologyException(message: String, val code: Int = 0, val network: Boolean = false) : Exception(message)
 
 /** Cliente mínimo de la API web de Audio Station (no documentada oficialmente). */
 /** Caché de listados en disco (24 h): artistas, álbumes, géneros y canciones de álbum se bajan una vez y se reutilizan. */
@@ -86,7 +86,7 @@ class SynologyClient(private val settings: Settings) {
                 JSONObject(body)
             }
         } catch (e: IOException) {
-            throw SynologyException("No se pudo conectar con el NAS: ${e.message ?: e.javaClass.simpleName}")
+            throw SynologyException("No se pudo conectar con el NAS: ${e.message ?: e.javaClass.simpleName}", network = true)
         }
     }
 
@@ -192,12 +192,16 @@ class SynologyClient(private val settings: Settings) {
     }
 
     suspend fun artistsProgressive(genre: String?, emit: (List<Artist>) -> Unit) {
+        if (settings.offline) { emit(Downloads.artists(genre)); return }
         if (settings.demo || genre != null) { emit(if (genre == null) artists() else artistsFamily(genre)); return }
+        try {
         progressive("artist.cgi", "SYNO.AudioStation.Artist", 4, "artists", mapOf("library" to "all", "sort_by" to "name", "sort_direction" to "ASC"),
             ck("artists", null), artistEnc, artistDec, ::artistOf, emit)
+        } catch (e: SynologyException) { if (e.network && Downloads.hasAny()) emit(Downloads.artists(null)) else throw e }
     }
 
     suspend fun albumsProgressive(genre: String?, emit: (List<Album>) -> Unit) {
+        if (settings.offline) { emit(Downloads.albums(null, genre)); return }
         if (settings.demo) { emit(if (genre == null) albums() else albumsFamily(genre)); return }
         if (genre != null) {
             // Un estilo agrupa varios géneros: se muestran a medida que cada uno termina.
@@ -209,8 +213,10 @@ class SynologyClient(private val settings: Settings) {
             if (acc.isEmpty()) emit(emptyList())
             return
         }
+        try {
         progressive("album.cgi", "SYNO.AudioStation.Album", 3, "albums", mapOf("library" to "all", "sort_by" to "name", "sort_direction" to "ASC"),
             ck("albums", null, null), albumEnc, albumDec, ::albumOf, emit)
+        } catch (e: SynologyException) { if (e.network && Downloads.hasAny()) emit(Downloads.albums(null, null)) else throw e }
     }
 
     private fun artistOf(o: JSONObject) = Artist(o.optString("name"))
@@ -235,27 +241,40 @@ class SynologyClient(private val settings: Settings) {
         )
     }
 
-    suspend fun genres(): List<String> = if (settings.demo) DemoData.genres() else ListCache.get(ck("genres"), { JSONObject().put("n", it) }, { it.getString("n") }) { genresRemote() }
+    /** Modo sin conexión: manual (desde el login o el aviso) o automático si el NAS no responde y hay música descargada. */
+    private suspend fun <T> withOffline(offline: () -> T, online: suspend () -> T): T {
+        if (settings.offline) return offline()
+        return try { online() } catch (e: SynologyException) { if (e.network && Downloads.hasAny()) offline() else throw e }
+    }
+    suspend fun genres(): List<String> = withOffline({ Downloads.genres() }) { genresOn() }
+    suspend fun artists(genre: String? = null): List<Artist> = withOffline({ Downloads.artists(genre) }) { artistsOn(genre) }
+    suspend fun albums(artist: String? = null, genre: String? = null): List<Album> = withOffline({ Downloads.albums(artist, genre) }) { albumsOn(artist, genre) }
+    suspend fun songs(album: String, albumArtist: String): List<Song> = withOffline({ Downloads.albumSongs(album, albumArtist) }) { songsOn(album, albumArtist) }
+    suspend fun songsPage(offset: Int, limit: Int, genre: String? = null): Pair<List<Song>, Int> = withOffline({ Downloads.songsPage(offset, limit, genre) }) { songsPageOn(offset, limit, genre) }
+    suspend fun search(keyword: String): SearchResult = withOffline({ Downloads.search(keyword) }) { searchOn(keyword) }
+    suspend fun ensureSession() { if (!settings.demo && sid == null) login() }
+
+    private suspend fun genresOn(): List<String> = if (settings.demo) DemoData.genres() else ListCache.get(ck("genres"), { JSONObject().put("n", it) }, { it.getString("n") }) { genresRemote() }
     private suspend fun genresRemote(): List<String> = paged("genre.cgi", "SYNO.AudioStation.Genre", 3, "genres",
         mapOf("library" to "all", "sort_by" to "name", "sort_direction" to "ASC")) { it.optString("name") }.filter { it.isNotBlank() }
 
-    suspend fun artists(genre: String? = null): List<Artist> = if (settings.demo) DemoData.artists(genre) else ListCache.get(ck("artists", genre), artistEnc, artistDec) { artistsRemote(genre) }
+    private suspend fun artistsOn(genre: String?): List<Artist> = if (settings.demo) DemoData.artists(genre) else ListCache.get(ck("artists", genre), artistEnc, artistDec) { artistsRemote(genre) }
     private suspend fun artistsRemote(genre: String?): List<Artist> = paged("artist.cgi", "SYNO.AudioStation.Artist", 4, "artists",
         buildMap { put("library", "all"); put("sort_by", "name"); put("sort_direction", "ASC"); if (genre != null) put("genre", genre) }, ::artistOf)
 
-    suspend fun albums(artist: String? = null, genre: String? = null): List<Album> = if (settings.demo) DemoData.albums(artist, genre) else ListCache.get(ck("albums", artist, genre), albumEnc, albumDec) { albumsRemote(artist, genre) }
+    private suspend fun albumsOn(artist: String?, genre: String?): List<Album> = if (settings.demo) DemoData.albums(artist, genre) else ListCache.get(ck("albums", artist, genre), albumEnc, albumDec) { albumsRemote(artist, genre) }
     private suspend fun albumsRemote(artist: String?, genre: String?): List<Album> = paged("album.cgi", "SYNO.AudioStation.Album", 3, "albums",
         buildMap { put("library", "all"); put("sort_by", "name"); put("sort_direction", "ASC"); if (artist != null) put("artist", artist); if (genre != null) put("genre", genre) }, ::albumOf)
 
     private val songEnc = { s: Song -> JSONObject().put("i", s.id).put("t", s.title).put("a", s.artist).put("b", s.album).put("aa", s.albumArtist).put("n", s.track).put("d", s.disc).put("l", s.durationMs).put("g", s.genre) }
     private val songDec = { o: JSONObject -> Song(o.getString("i"), o.getString("t"), o.getString("a"), o.getString("b"), o.getString("aa"), o.getInt("n"), o.getInt("d"), o.getLong("l"), o.optString("g")) }
-    suspend fun songs(album: String, albumArtist: String): List<Song> = if (settings.demo) DemoData.songs(album, albumArtist) else ListCache.get(ck("songs", album, albumArtist), songEnc, songDec) { songsRemote(album, albumArtist) }
+    private suspend fun songsOn(album: String, albumArtist: String): List<Song> = if (settings.demo) DemoData.songs(album, albumArtist) else ListCache.get(ck("songs", album, albumArtist), songEnc, songDec) { songsRemote(album, albumArtist) }
     private suspend fun songsRemote(album: String, albumArtist: String): List<Song> = paged("song.cgi", "SYNO.AudioStation.Song", 3, "songs",
         mapOf("library" to "all", "album" to album, "album_artist" to albumArtist, "additional" to "song_tag,song_audio"), ::songOf)
         .sortedWith(compareBy({ it.disc }, { it.track }))
 
     /** Una página del listado completo de canciones, ordenadas por título; devuelve también el total si el NAS lo informa. */
-    suspend fun songsPage(offset: Int, limit: Int, genre: String? = null): Pair<List<Song>, Int> {
+    private suspend fun songsPageOn(offset: Int, limit: Int, genre: String?): Pair<List<Song>, Int> {
         if (settings.demo) { val all = DemoData.allSongs(genre); return all.drop(offset).take(limit) to all.size }
         val d = call("song.cgi", "SYNO.AudioStation.Song", 3, "list", buildMap {
             put("library", "all"); put("sort_by", "title"); put("sort_direction", "ASC"); put("additional", "song_tag,song_audio")
@@ -264,7 +283,7 @@ class SynologyClient(private val settings: Settings) {
         return (arr?.let { a -> (0 until a.length()).map { songOf(a.getJSONObject(it)) } } ?: emptyList()) to d.optInt("total", -1)
     }
 
-    suspend fun search(keyword: String): SearchResult {
+    private suspend fun searchOn(keyword: String): SearchResult {
         if (settings.demo) return DemoData.search(keyword)
         val d = call("search.cgi", "SYNO.AudioStation.Search", 1, "list", mapOf(
             "keyword" to keyword, "library" to "all", "additional" to "song_tag,song_audio",
@@ -277,14 +296,14 @@ class SynologyClient(private val settings: Settings) {
 
     /** Listas de reproducción de Audio Station (personales y compartidas). Método y campos NO verificados contra un NAS real. */
     suspend fun playlists(): List<Playlist> {
-        if (settings.demo) return emptyList()
+        if (settings.demo || settings.offline) return emptyList()
         val d = call("playlist.cgi", "SYNO.AudioStation.Playlist", 3, "list", mapOf("library" to "all", "offset" to "0", "limit" to "500", "sort_by" to "name", "sort_direction" to "ASC"))
         val a = d.optJSONArray("playlists") ?: return emptyList()
         return (0 until a.length()).map { a.getJSONObject(it) }.map { Playlist(it.optString("id"), it.optString("name")) }.filter { it.id.isNotEmpty() && it.name.isNotEmpty() }
     }
 
     suspend fun playlistSongs(id: String): List<Song> {
-        if (settings.demo) return emptyList()
+        if (settings.demo || settings.offline) return emptyList()
         val d = call("playlist.cgi", "SYNO.AudioStation.Playlist", 3, "getinfo", mapOf("id" to id, "library" to "all", "additional" to "songs,song_tag,song_audio", "songs_offset" to "0", "songs_limit" to "1000"))
         val p = d.optJSONArray("playlists")?.optJSONObject(0) ?: return emptyList()
         val songs = p.optJSONObject("additional")?.optJSONArray("songs") ?: return emptyList()
@@ -292,10 +311,12 @@ class SynologyClient(private val settings: Settings) {
     }
 
     // --- URLs (llevan el sid; Coil/ExoPlayer las piden directamente) ---
-    fun songCoverUrl(id: String) = if (settings.demo) DemoData.songCover(id) else url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getsongcover", "id" to id))
-    fun albumCoverUrl(name: String, artist: String) = if (settings.demo) DemoData.albumCover(name) else url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getcover", "album_name" to name, "album_artist_name" to artist))
-    fun artistCoverUrl(name: String) = if (settings.demo) DemoData.artistCover(name) else url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getcover", "artist_name" to name))
-    fun streamUrl(id: String) = if (settings.demo) DemoData.streamUrl(id) else url("AudioStation/stream.cgi", mapOf("api" to "SYNO.AudioStation.Stream", "version" to "2", "method" to "stream", "id" to id))
+    fun songCoverUrl(id: String): String = if (settings.demo) DemoData.songCover(id) else Downloads.coverUri(id) ?: if (settings.offline) "" else rawCoverUrl(id)
+    fun rawCoverUrl(id: String): String = url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getsongcover", "id" to id))
+    fun albumCoverUrl(name: String, artist: String): String = if (settings.demo) DemoData.albumCover(name) else Downloads.albumCover(name, artist).ifEmpty { if (settings.offline) "" else null } ?: url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getcover", "album_name" to name, "album_artist_name" to artist))
+    fun artistCoverUrl(name: String): String = if (settings.demo) DemoData.artistCover(name) else Downloads.artistCover(name).ifEmpty { if (settings.offline) "" else null } ?: url("AudioStation/cover.cgi", mapOf("api" to "SYNO.AudioStation.Cover", "version" to "3", "method" to "getcover", "artist_name" to name))
+    fun streamUrl(id: String): String = if (settings.demo) DemoData.streamUrl(id) else Downloads.audioUri(id) ?: rawStreamUrl(id)
+    fun rawStreamUrl(id: String): String = url("AudioStation/stream.cgi", mapOf("api" to "SYNO.AudioStation.Stream", "version" to "2", "method" to "stream", "id" to id))
 
     // ---- Estilos simplificados: familias que agrupan los géneros reales ----
     @Volatile private var familiesCache: List<Family>? = null
@@ -321,9 +342,8 @@ class SynologyClient(private val settings: Settings) {
     }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
     /** Nueva sesión del NAS (p. ej. al reanudar tras mucho tiempo, cuando el sid puede haber caducado). */
-    suspend fun relogin() { sid = null; if (!settings.demo) login() }
+    suspend fun relogin() { sid = null; if (!settings.demo && !settings.offline) login() }
 
-    suspend fun ensureSession() { if (sid == null) login() }
     fun resetFamilies() { familiesCache = null }
     fun logout() { sid = null; familiesCache = null; ListCache.clear() }
 }
@@ -332,7 +352,10 @@ object Services {
     lateinit var settings: Settings
     lateinit var client: SynologyClient
     fun init(ctx: android.content.Context) {
-        LocalLibrary.init(ctx); ListCache.init(ctx)
+        LocalLibrary.init(ctx); ListCache.init(ctx); Downloads.init(ctx)
         if (!::settings.isInitialized) { settings = Settings(ctx.applicationContext); client = SynologyClient(settings) }
     }
+
+    /** Activa o desactiva el modo sin conexión (solo música descargada) y refresca listados y estilos. */
+    fun setOffline(on: Boolean) { settings.offline = on; client.resetFamilies(); ListCache.clear() }
 }

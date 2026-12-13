@@ -31,7 +31,9 @@ class Settings(ctx: Context) {
 
     /** Modo demostración: biblioteca local de ejemplo, sin NAS. */
     var demo: Boolean get() = p.getBoolean("demo", false); set(v) = p.edit().putBoolean("demo", v).apply()
-    val isConfigured get() = demo || (server.isNotBlank() && user.isNotBlank())
+    /** Modo sin conexión: solo se usa la música descargada, sin hablar con el NAS. */
+    var offline: Boolean get() = p.getBoolean("offline", false); set(v) = p.edit().putBoolean("offline", v).apply()
+    val isConfigured get() = demo || offline || (server.isNotBlank() && user.isNotBlank())
 
     /** Acepta un ID de QuickConnect ("miNAS"), un host ("miNAS.fr2.quickconnect.to") o una URL completa. */
     val baseUrl: String get() {

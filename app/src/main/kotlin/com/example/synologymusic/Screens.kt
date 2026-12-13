@@ -119,6 +119,8 @@ fun LoginScreen(onDone: () -> Unit) {
             if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary) else Text("Conectar")
         }
         Spacer(Modifier.height(8.dp))
+        TextButton(onClick = { Services.setOffline(true); onDone() }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (Downloads.hasAny()) "Entrar en modo sin conexión (${Downloads.all().size} canciones descargadas)" else "Entrar en modo sin conexión (aún no hay descargas)") }
         TextButton(onClick = { s.demo = true; client.logout(); onDone() }, modifier = Modifier.fillMaxWidth()) { Text("Probar sin NAS (modo demostración)") }
     }
 }
@@ -128,6 +130,7 @@ private sealed interface Route {
     data class ArtistR(val name: String) : Route
     data class AlbumR(val album: Album) : Route
     data class GenreR(val name: String) : Route
+    data object DownloadsR : Route
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,10 +147,10 @@ fun MainScreen(onLogout: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Scaffold(containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                TopAppBar(title = { Text(when (top) { is Route.ArtistR -> top.name; is Route.AlbumR -> top.album.name; is Route.GenreR -> top.name
+                TopAppBar(title = { Text(when (top) { is Route.ArtistR -> top.name; is Route.AlbumR -> top.album.name; is Route.GenreR -> top.name; Route.DownloadsR -> "Descargas"
                     null -> listOf("Artistas", "Álbumes", "Canciones", "Estilos", "Buscar")[tab] }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { if (top != null) IconButton({ stack.removeLast() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") } },
-                    actions = { if (top == null) IconButton({ client.resetFamilies(); ListCache.clear() }) { Icon(Icons.Filled.Refresh, "Actualizar listados") }; if (top == null) IconButton(onLogout) { Icon(Icons.AutoMirrored.Filled.Logout, "Cerrar sesión") } },
+                    actions = { if (top == null) IconButton({ stack += Route.DownloadsR }) { Icon(Icons.Filled.Download, "Descargas") }; if (top == null && !Services.settings.offline) IconButton({ client.resetFamilies(); ListCache.clear() }) { Icon(Icons.Filled.Refresh, "Actualizar listados") }; if (top == null) IconButton(onLogout) { Icon(Icons.AutoMirrored.Filled.Logout, "Cerrar sesión") } },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
             },
             bottomBar = {
@@ -165,6 +168,7 @@ fun MainScreen(onLogout: () -> Unit) {
                     is Route.ArtistR -> AlbumGrid(load = { client.albums(r.name) }, key = r.name) { stack += Route.AlbumR(it) }
                     is Route.AlbumR -> AlbumScreen(r.album)
                     is Route.GenreR -> GenreScreen(r.name) { stack += Route.AlbumR(it) }
+                    Route.DownloadsR -> DownloadsScreen(onExitOffline = onLogout)
                     null -> when (tab) {
                         0 -> Column { GenreFilter(genre) { genre = it }; ArtistList(genre) { stack += Route.ArtistR(it.name) } }
                         1 -> Column { GenreFilter(genre) { genre = it }; AlbumsTab(genre) { stack += Route.AlbumR(it) } }
@@ -203,8 +207,48 @@ private fun <T> Loadable(key: Any, load: suspend () -> T, content: @Composable (
             Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Text(it.message ?: "Error de conexión", color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(12.dp)); Button({ retry++ }) { Text("Reintentar") }
+                OfflineOffer()
             }
         })
+    }
+}
+
+/** Si falla la conexión y hay música descargada, ofrece pasar al modo sin conexión. */
+@Composable
+private fun OfflineOffer() {
+    if (Downloads.hasAny() && !Services.settings.offline)
+        TextButton({ Services.setOffline(true) }) { Text("Usar modo sin conexión (${Downloads.all().size} canciones descargadas)") }
+}
+
+/** Descargas: espacio usado, álbumes guardados (con opción de borrarlos) y salida del modo sin conexión. */
+@Composable
+private fun DownloadsScreen(onExitOffline: () -> Unit) {
+    val v = Downloads.version
+    val songs = remember(v) { Downloads.all() }
+    val albums = remember(songs) { songs.groupBy { it.album to it.albumArtist.ifEmpty { it.artist } }.entries.sortedBy { it.key.first.lowercase() } }
+    val mb = remember(v) { Downloads.sizeBytes() / 1_048_576 }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Column(Modifier.padding(16.dp)) {
+                Text("${songs.size} canciones · ${albums.size} álbumes · $mb MB", style = MaterialTheme.typography.titleMedium)
+                Downloads.status?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
+                Spacer(Modifier.height(8.dp))
+                if (Services.settings.offline) OutlinedButton(onExitOffline) { Text("Salir del modo sin conexión") }
+                else Text("Para descargar, abre un álbum y pulsa «Descargar álbum».", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (songs.isEmpty()) item { Text("Aún no hay música descargada.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        items(albums.size) { i ->
+            val (key, list) = albums[i].let { it.key to it.value }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(client.albumCoverUrl(key.first, key.second), 48.dp); Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(key.first, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${key.second} · ${list.size} canciones", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton({ Downloads.delete(list.map { it.id }) }) { Icon(Icons.Filled.Delete, "Borrar descarga") }
+            }
+        }
     }
 }
 
@@ -230,7 +274,7 @@ private fun <T> ProgressiveLoadable(key: Any, load: suspend ((List<T>) -> Unit) 
             error?.let { e -> Text(e, Modifier.align(Alignment.BottomCenter).padding(8.dp), color = MaterialTheme.colorScheme.error) }
         }
         error != null -> Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Text(error!!, color = MaterialTheme.colorScheme.error); Spacer(Modifier.height(12.dp)); Button({ retry++ }) { Text("Reintentar") }
+            Text(error!!, color = MaterialTheme.colorScheme.error); Spacer(Modifier.height(12.dp)); Button({ retry++ }) { Text("Reintentar") }; OfflineOffer()
         }
         else -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
     }
@@ -492,6 +536,15 @@ private fun AlbumScreen(album: Album) = Loadable(album, { client.songs(album.nam
                     shape = CircleShape, modifier = Modifier.height(48.dp)) { Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Reproducir") }
                 Spacer(Modifier.height(8.dp))
                 val ctx = androidx.compose.ui.platform.LocalContext.current
+                if (!Services.settings.demo && songs.isNotEmpty()) {
+                    val v = Downloads.version
+                    val done = remember(v, songs) { songs.all { Downloads.isDownloaded(it.id) } }
+                    OutlinedButton({ if (done) Downloads.delete(songs.map { it.id }) else Downloads.download(client, songs) },
+                        shape = CircleShape, modifier = Modifier.height(44.dp)) {
+                        Icon(if (done) Icons.Filled.DownloadDone else Icons.Filled.Download, null); Spacer(Modifier.width(6.dp)); Text(if (done) "Descargado · Quitar" else "Descargar álbum") }
+                    Downloads.status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                    Spacer(Modifier.height(8.dp))
+                }
                 OutlinedButton({ PlayerConnection.enqueue(Ids.album(album), album.name, album.artist, client.albumCoverUrl(album.name, album.artist)); android.widget.Toast.makeText(ctx, "Álbum añadido a la cola", android.widget.Toast.LENGTH_SHORT).show() },
                     shape = CircleShape, modifier = Modifier.height(44.dp)) { Icon(Icons.Filled.QueueMusic, null); Spacer(Modifier.width(6.dp)); Text("Añadir álbum a la cola") }
             }
