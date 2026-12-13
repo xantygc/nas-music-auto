@@ -37,7 +37,13 @@ object CrashLog {
         val app = ctx.applicationContext
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            runCatching { file(app).writeText("Hilo: ${t.name}\n" + android.util.Log.getStackTraceString(e).take(6000)) }
+            val text = "Hilo: ${t.name}\n" + android.util.Log.getStackTraceString(e).take(6000)
+            // Se guarda (con las anteriores, la más reciente arriba) y se copia solo al portapapeles para poder pegarlo sin abrir nada.
+            runCatching { file(app).writeText((text + "\n\n----- anterior -----\n" + (file(app).takeIf { it.exists() }?.readText().orEmpty())).take(12000)) }
+            runCatching {
+                val cm = app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("error NAS Music Auto", text))
+            }
             prev?.uncaughtException(t, e)
         }
     }
