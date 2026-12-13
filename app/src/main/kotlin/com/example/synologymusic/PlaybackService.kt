@@ -141,6 +141,18 @@ class PlaybackService : MediaLibraryService() {
     }
 
     // ---- Reanudar: cola, canción y minuto exactos ----
+    /** Las canciones de la cola que ya están descargadas pasan a sonar desde el móvil, aunque se añadieran antes de descargarlas. */
+    private fun localizeQueue() {
+        val p = session?.player ?: return
+        for (i in 0 until p.mediaItemCount) {
+            if (i == p.currentMediaItemIndex) continue
+            val item = p.getMediaItemAt(i)
+            if (!item.mediaId.startsWith("song:")) continue
+            val local = Downloads.audioUri(Ids.songId(item.mediaId)) ?: continue
+            if (item.localConfiguration?.uri?.toString() != local) p.replaceMediaItem(i, item.buildUpon().setUri(local).build())
+        }
+    }
+
     private var saveJob: kotlinx.coroutines.Job? = null
     private var tickJob: kotlinx.coroutines.Job? = null
 
@@ -212,7 +224,7 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 mediaItem?.let { lastItem = it; recent.addLast(Ids.songId(it.mediaId)); while (recent.size > 100) recent.removeFirst(); songFromItem(it)?.let(LocalLibrary::recordPlay) }
-                publishState(); savePosition()
+                publishState(); savePosition(); localizeQueue()
                 if (songOnce) { songOnce = false; applyRepeat(); publishState() }
                 if (radio) topUp()
             }
