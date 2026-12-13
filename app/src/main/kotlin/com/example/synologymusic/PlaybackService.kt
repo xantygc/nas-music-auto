@@ -293,6 +293,13 @@ class PlaybackService : MediaLibraryService() {
             "star" -> { for (i in 0 until 10) { val r = if (i % 2 == 0) w / 2 else w * 0.2f; val a = Math.toRadians(-90.0 + i * 36.0); val x = (cx + r * Math.cos(a)).toFloat(); val y = (cy + r * Math.sin(a)).toFloat(); if (i == 0) path.moveTo(x, y) else path.lineTo(x, y) }; path.close(); c.drawPath(path, p) }
             "heart" -> { path.moveTo(cx, s - m); path.cubicTo(m - w * 0.2f, cy + w * 0.1f, m + w * 0.05f, m - w * 0.1f, cx, m + w * 0.25f); path.cubicTo(s - m - w * 0.05f, m - w * 0.1f, s - m + w * 0.2f, cy + w * 0.1f, cx, s - m); path.close(); c.drawPath(path, p) }
             "list" -> { for (i in 0 until 3) { val y = m + w * (0.15f + i * 0.35f); c.drawCircle(m + w * 0.06f, y, w * 0.06f, p); c.drawLine(m + w * 0.22f, y, s - m, y, stroke) } }
+            "plus" -> { c.drawLine(cx, m + w * 0.1f, cx, s - m - w * 0.1f, stroke.apply { strokeWidth = s * 0.09f }); c.drawLine(m + w * 0.1f, cy, s - m - w * 0.1f, cy, stroke) }
+            "shuffle" -> { // dos flechas cruzadas
+                path.moveTo(m, s - m - w * 0.15f); path.cubicTo(cx, s - m - w * 0.15f, cx, m + w * 0.15f, s - m - w * 0.15f, m + w * 0.15f); c.drawPath(path, stroke)
+                val p2 = android.graphics.Path(); p2.moveTo(m, m + w * 0.15f); p2.cubicTo(cx, m + w * 0.15f, cx, s - m - w * 0.15f, s - m - w * 0.15f, s - m - w * 0.15f); c.drawPath(p2, stroke)
+                for (y in listOf(m + w * 0.15f, s - m - w * 0.15f)) { val h = android.graphics.Path(); h.moveTo(s - m, y); h.lineTo(s - m - w * 0.2f, y - w * 0.14f); h.lineTo(s - m - w * 0.2f, y + w * 0.14f); h.close(); c.drawPath(h, p) } }
+            "radio" -> { c.drawRoundRect(m, cy - w * 0.2f, s - m, s - m, w * 0.1f, w * 0.1f, stroke); c.drawLine(m + w * 0.2f, cy - w * 0.2f, s - m - w * 0.1f, m, stroke)
+                c.drawCircle(m + w * 0.3f, cy + w * 0.22f, w * 0.14f, p); c.drawLine(cx + w * 0.05f, cy + w * 0.1f, s - m - w * 0.15f, cy + w * 0.1f, stroke); c.drawLine(cx + w * 0.05f, cy + w * 0.3f, s - m - w * 0.15f, cy + w * 0.3f, stroke) }
             else -> { // nota musical
                 c.drawOval(m + w * 0.02f, s - m - w * 0.3f, m + w * 0.42f, s - m, p)
                 c.drawRect(m + w * 0.36f, m, m + w * 0.46f, s - m - w * 0.15f, p)
@@ -309,10 +316,10 @@ class PlaybackService : MediaLibraryService() {
             .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
 
     private fun enqueueItem(albumId: String) = MediaItem.Builder().setMediaId(Ids.ENQUEUE + albumId)
-        .setMediaMetadata(MediaMetadata.Builder().setTitle("＋ Añadir álbum a la cola").setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
+        .setMediaMetadata(MediaMetadata.Builder().setTitle("Añadir álbum a la cola").setArtworkData(glyphPng("#plus"), MediaMetadata.PICTURE_TYPE_FRONT_COVER).setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
 
     private fun shuffleItem(targetId: String) = MediaItem.Builder().setMediaId(Ids.SHUFFLE + targetId)
-        .setMediaMetadata(MediaMetadata.Builder().setTitle("🔀 Reproducir en aleatorio").setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
+        .setMediaMetadata(MediaMetadata.Builder().setTitle("Reproducir en aleatorio").setArtworkData(glyphPng("#shuffle"), MediaMetadata.PICTURE_TYPE_FRONT_COVER).setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
 
     /** Canciones de un álbum, artista o estilo (máx. 500 para estilos grandes). */
     private suspend fun songsFor(id: String): List<MediaItem> = when {
@@ -331,7 +338,7 @@ class PlaybackService : MediaLibraryService() {
     private fun radioItem(): MediaItem? {
         val last = LocalLibrary.recents().firstOrNull() ?: return null
         return MediaItem.Builder().setMediaId(Ids.RADIO + Ids.song(last, "list:" + Ids.RECENT))
-            .setMediaMetadata(MediaMetadata.Builder().setTitle("📻 Radio").setSubtitle("Desde: " + last.title).art(client.songCoverUrl(last.id))
+            .setMediaMetadata(MediaMetadata.Builder().setTitle("Radio").setSubtitle("Desde: " + last.title).setArtworkData(glyphPng("#radio"), MediaMetadata.PICTURE_TYPE_FRONT_COVER)
                 .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
     }
 
