@@ -323,6 +323,10 @@ class PlaybackService : MediaLibraryService() {
         else -> emptyList()
     }
 
+    /** Aviso informativo dentro de una lista: ni se reproduce ni se abre. */
+    private fun infoItem(text: String) = MediaItem.Builder().setMediaId("info:" + text.hashCode())
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(text).setIsBrowsable(false).setIsPlayable(false).setMediaType(MediaMetadata.MEDIA_TYPE_MIXED).build()).build()
+
     /** Botón de radio: arranca desde la última canción escuchada. */
     private fun radioItem(): MediaItem? {
         val last = LocalLibrary.recents().firstOrNull() ?: return null
@@ -466,12 +470,15 @@ class PlaybackService : MediaLibraryService() {
                 }).build()))
 
         override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
-            if (!Services.settings.isConfigured) return@future LibraryResult.ofError<ImmutableList<MediaItem>>(SessionError(SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED, "Abre la app en el móvil e inicia sesión"))
+            // Sin sesión: con descargas se sirven esas; sin ellas, un aviso como elemento de la lista (el error de «sesión caducada» hace que
+            // Android Auto muestre «no disponible mientras conduces», porque exige actuar en el móvil).
+            if (!Services.settings.isConfigured && !Downloads.hasAny())
+                return@future LibraryResult.ofItemList(ImmutableList.of(infoItem("Abre la app en el móvil e inicia sesión")), params)
             try {
                 if (parentId == Ids.SONGS) return@future LibraryResult.ofItemList(ImmutableList.copyOf(client.songsPage(page * pageSize, pageSize).first.map(::songItem)), params)
                 LibraryResult.ofItemList(ImmutableList.copyOf(children(parentId).pageOf(page, pageSize)), params)
             }
-            catch (e: Exception) { LibraryResult.ofError(SessionError(SessionError.ERROR_UNKNOWN, e.message ?: "Error de conexión con el NAS")) }
+            catch (e: Exception) { LibraryResult.ofItemList(ImmutableList.of(infoItem(e.message ?: "Error de conexión con el NAS")), params) }
         }
 
         override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
