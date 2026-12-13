@@ -10,5 +10,6 @@ App Android (Kotlin, Jetpack Compose, Media3) para reproducir la música de un N
 
 ## Licencia
 
-Código bajo [Apache License 2.0](LICENSE). Puedes usarlo y modificarlo, pero debes conservar el aviso de copyright y el fichero [NOTICE](NOTICE),
-indicar los cambios que hagas y mencionar al autor original. Las dependencias de terceros mantienen sus propias licencias.
+Código bajo [PolyForm Noncommercial 1.0.0](LICENSE): puedes usarlo, modificarlo y compartirlo **solo para fines no comerciales**.
+Quien lo redistribuya o haga obras derivadas debe incluir esta licencia y conservar la línea `Required Notice` de [NOTICE](NOTICE), que menciona al autor original.
+Las dependencias de terceros mantienen sus propias licencias. Para un uso comercial, contacta con el autor.
