@@ -31,8 +31,10 @@ object PlayerConnection : Player.Listener {
     val queue = mutableStateListOf<MediaItem>()
     var queueIndex by mutableIntStateOf(0); private set
 
-    fun connect(ctx: Context) {
+    fun connect(activityCtx: Context) {
         if (controller != null) return
+        // Contexto de aplicación: con el de la Activity, al cerrarse esta el sistema olvida el enlace al servicio y el release posterior falla.
+        val ctx = activityCtx.applicationContext
         val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
         val f = MediaController.Builder(ctx, token).setListener(object : MediaController.Listener {
             override fun onExtrasChanged(controller: MediaController, extras: android.os.Bundle) { radio = extras.getBoolean("radio"); radioError = extras.getString("radio_error"); repeatOnce = extras.getBoolean("repeat_once"); repeatList = extras.getBoolean("repeat_list") }
