@@ -4,6 +4,7 @@ import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import androidx.compose.runtime.getValue
@@ -71,13 +72,15 @@ class SynologyClient(private val settings: Settings) {
     private val base get() = settings.baseUrl.trimEnd('/')
 
     private fun url(path: String, params: Map<String, String>, withSid: Boolean = true): String {
-        val b = "$base/webapi/$path".toHttpUrl().newBuilder()
+        // Sin dirección válida (p. ej. QuickConnect aún sin resolver y sin red) no se construye URL: devolver "" evita cerrar la app.
+        val b = "$base/webapi/$path".toHttpUrlOrNull()?.newBuilder() ?: return ""
         params.forEach { (k, v) -> b.addQueryParameter(k, v) }
         if (withSid) sid?.let { b.addQueryParameter("_sid", it) }
         return b.build().toString()
     }
 
     private suspend fun getJson(u: String): JSONObject = withContext(Dispatchers.IO) {
+        if (u.isBlank()) throw SynologyException("No se pudo conectar con el NAS: dirección sin resolver (¿sin conexión?)", network = true)
         try {
             http.newCall(Request.Builder().url(u).build()).execute().use { r ->
                 val body = r.body.string()
