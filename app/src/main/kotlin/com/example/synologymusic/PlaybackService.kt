@@ -168,7 +168,11 @@ class PlaybackService : MediaLibraryService() {
     /** Deja la última cola cargada (en pausa y sin red) para que el móvil y el coche muestren lo último que sonaba. */
     private fun restoreSnapshot(player: Player) {
         val snap = LocalLibrary.loadSnapshot() ?: return
-        player.setMediaItems(snap.songs.mapNotNull { runCatching { songItem(it) }.getOrNull() }, snap.index.coerceIn(0, snap.songs.lastIndex), snap.positionMs)
+        val keep = snap.songs.playable()
+        if (keep.isEmpty()) return
+        val curId = snap.songs.getOrNull(snap.index)?.id
+        val idx = keep.indexOfFirst { it.id == curId }
+        player.setMediaItems(keep.mapNotNull { runCatching { songItem(it) }.getOrNull() }, idx.coerceAtLeast(0), if (idx >= 0) snap.positionMs else 0L)
     }
 
     private fun refreshUris(i: MediaItem) = if (i.mediaId.startsWith("song:")) i.buildUpon().setUri(client.streamUrl(Ids.songId(i.mediaId))).build() else i
@@ -372,12 +376,15 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /** Canciones de las listas locales (recientes, más escuchadas, favoritas), con el contexto de lista para reproducir desde la elegida. */
+    /** En modo sin conexión solo cuentan las canciones descargadas. */
+    private fun List<Song>.playable() = if (Services.settings.offline) filter { Downloads.isDownloaded(it.id) } else this
+
     private fun listItems(ctx: String): List<MediaItem> = when (ctx) {
         "list:" + Ids.RECENT -> LocalLibrary.recents()
         "list:" + Ids.TOP -> LocalLibrary.top()
         "list:" + Ids.FAVS -> LocalLibrary.favorites()
         else -> emptyList()
-    }.map { songItem(it, ctx) }
+    }.playable().map { songItem(it, ctx) }
 
     /** Busca una canción por su identificador de elemento: en su álbum o en las listas locales. */
     private suspend fun findSong(songMediaId: String): Song? {
@@ -442,9 +449,12 @@ class PlaybackService : MediaLibraryService() {
         override fun onPlaybackResumption(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean): ListenableFuture<MediaItemsWithStartPosition> = scope.future {
             val snap = LocalLibrary.loadSnapshot() ?: throw UnsupportedOperationException("Nada que reanudar")
             runCatching { client.relogin() }
-            val items = snap.songs.mapNotNull { runCatching { songItem(it) }.getOrNull() }
+            val keep = snap.songs.playable()
+            val curId = snap.songs.getOrNull(snap.index)?.id
+            val idx = keep.indexOfFirst { it.id == curId }
+            val items = keep.mapNotNull { runCatching { songItem(it) }.getOrNull() }
             if (items.isEmpty()) throw UnsupportedOperationException("Nada que reanudar")
-            MediaItemsWithStartPosition(items, snap.index.coerceIn(0, items.lastIndex), snap.positionMs)
+            MediaItemsWithStartPosition(items, idx.coerceAtLeast(0), if (idx >= 0) snap.positionMs else 0L)
         }
 
         override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?) =

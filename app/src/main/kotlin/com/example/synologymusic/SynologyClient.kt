@@ -360,5 +360,5 @@ object Services {
     }
 
     /** Activa o desactiva el modo sin conexión (solo música descargada) y refresca listados y estilos. */
-    fun setOffline(on: Boolean) { settings.offline = on; client.resetFamilies(); ListCache.clear() }
+    fun setOffline(on: Boolean) { settings.offline = on; client.resetFamilies(); ListCache.clear(); if (on) PlayerConnection.pruneOffline() }
 }

@@ -386,7 +386,8 @@ private fun SongsTab(genre: String?) {
         }
         if (mode == 0) RemoteSongsTab(genre) else {
             val v = LocalLibrary.version
-            val list = remember(mode, v) { when (mode) { 1 -> LocalLibrary.favorites(); 2 -> LocalLibrary.recents(); else -> LocalLibrary.top() } }
+            val off = Services.settings.offline
+            val list = remember(mode, v, off) { when (mode) { 1 -> LocalLibrary.favorites(); 2 -> LocalLibrary.recents(); else -> LocalLibrary.top() }.filter { !off || Downloads.isDownloaded(it.id) } }
             LazyColumn(Modifier.fillMaxSize()) {
                 if (list.isEmpty()) item { Text(if (mode == 1) "Aún no hay favoritas: pulsa el corazón en el reproductor" else "Aún no hay datos: se rellenan al reproducir", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(list.size) { i ->

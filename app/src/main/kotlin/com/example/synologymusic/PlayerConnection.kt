@@ -49,6 +49,12 @@ object PlayerConnection : Player.Listener {
     }
     override fun onEvents(player: Player, events: Player.Events) = refresh(player, events.contains(Player.EVENT_TIMELINE_CHANGED))
     private fun command(action: String) { controller?.sendCustomCommand(androidx.media3.session.SessionCommand(action, android.os.Bundle.EMPTY), android.os.Bundle.EMPTY) }
+    /** Al entrar en modo sin conexión, quita de la cola (y del reproductor) lo que no está descargado. */
+    fun pruneOffline() {
+        val c = controller ?: return
+        if (Services.settings.demo) return
+        for (i in c.mediaItemCount - 1 downTo 0) if (!Downloads.isDownloaded(Ids.songId(c.getMediaItemAt(i).mediaId))) c.removeMediaItem(i)
+    }
     fun toggleRepeatOnce() = command(Ids.CMD_ONCE)
     fun toggleRepeatList() = command(Ids.CMD_LIST)
     fun skipTo(i: Int) { controller?.let { it.seekToDefaultPosition(i); it.play() } }
