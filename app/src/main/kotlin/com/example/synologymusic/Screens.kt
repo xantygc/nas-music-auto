@@ -740,8 +740,6 @@ private fun FullPlayer(onClose: () -> Unit) {
                     tint = if (PlayerConnection.repeatList) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Text(listOfNotNull(if (PlayerConnection.repeatOnce) "Esta canción se repetirá una vez" else null, if (PlayerConnection.repeatList) "Repetir lista" else null).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         run {
