@@ -21,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
@@ -698,6 +699,7 @@ private fun MiniPlayer(onOpen: () -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun FullPlayer(onClose: () -> Unit) {
     val item = PlayerConnection.current
@@ -716,7 +718,7 @@ private fun FullPlayer(onClose: () -> Unit) {
         Spacer(Modifier.weight(1f))
         CoverImage(item?.mediaMetadata?.let { artOf(it) } ?: "", Modifier.fillMaxWidth().aspectRatio(1f).shadow(20.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
         Spacer(Modifier.height(28.dp))
-        Text(item?.mediaMetadata?.title?.toString().orEmpty(), style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
+        Text(item?.mediaMetadata?.title?.toString().orEmpty(), style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1, softWrap = false, modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, repeatDelayMillis = 1500))
         val artistName = (item?.mediaMetadata?.albumArtist ?: item?.mediaMetadata?.artist)?.toString().orEmpty()
         Text(item?.mediaMetadata?.artist?.toString().orEmpty(), color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.fillMaxWidth().clickable(enabled = artistName.isNotEmpty()) { artistView = artistName })
@@ -752,7 +754,7 @@ private fun FullPlayer(onClose: () -> Unit) {
             }
         }
         AssistChip({ showQueue = true }, { Text("Cola (${PlayerConnection.queue.size})") }, leadingIcon = { Icon(Icons.Filled.QueueMusic, null, Modifier.size(18.dp)) })
-        FilterChip(PlayerConnection.radio, { PlayerConnection.toggleRadio() }, { Text(if (PlayerConnection.radio) "Radio activada: estilo similar" else "Radio por estilo") },
+        FilterChip(PlayerConnection.radio, { PlayerConnection.toggleRadio() }, { Text(if (PlayerConnection.radio) "Radio activada" else "Radio por estilo", maxLines = 1, softWrap = false) },
             leadingIcon = { Icon(Icons.Filled.Radio, null, Modifier.size(18.dp)) })
         }
         PlayerConnection.radioError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall) }
