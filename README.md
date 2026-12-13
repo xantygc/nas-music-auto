@@ -12,4 +12,4 @@ App Android (Kotlin, Jetpack Compose, Media3) para reproducir la música de un N
 
 Código bajo [PolyForm Noncommercial 1.0.0](LICENSE): puedes usarlo, modificarlo y compartirlo **solo para fines no comerciales**.
 Quien lo redistribuya o haga obras derivadas debe incluir esta licencia y conservar la línea `Required Notice` de [NOTICE](NOTICE), que menciona al autor original.
-Las dependencias de terceros mantienen sus propias licencias. Para un uso comercial, contacta con el autor.
+Las dependencias de terceros mantienen sus propias licencias. Para un uso comercial, contacta con el autor: Santiago González Courel, santiago.gonzalez.courel@gmail.com.
