@@ -29,9 +29,19 @@ object Downloads {
     /** Texto de progreso o error de la descarga en curso; null si no hay ninguna. */
     var status by mutableStateOf<String?>(null); private set
     @Volatile private var running = false
+    @Volatile private var cancelled = false
+    private lateinit var appCtx: Context
+    /** (descargadas, total) de la descarga en curso; null si no hay ninguna. */
+    var progress by mutableStateOf<Pair<Int, Int>?>(null); private set
+    var currentTitle by mutableStateOf(""); private set
+    /** Resultado final (completada, cancelada o error); la pantalla lo muestra una vez y lo limpia. */
+    var message by mutableStateOf<String?>(null)
+    val active get() = running
+    fun cancel() { cancelled = true }
 
     fun init(ctx: Context) {
         if (::dir.isInitialized) return
+        appCtx = ctx.applicationContext
         dir = File(ctx.applicationContext.filesDir, "downloads").apply { mkdirs() }
         runCatching {
             val a = JSONArray(File(dir, "index.json").takeIf { it.exists() }?.readText() ?: "[]")
@@ -80,11 +90,15 @@ object Downloads {
         if (running) { status = "Ya hay una descarga en curso"; return }
         val pending = list.filter { !isDownloaded(it.id) }
         if (pending.isEmpty()) return
-        running = true
+        running = true; cancelled = false; progress = 0 to pending.size; message = null
+        // Servicio en primer plano: mantiene viva la descarga y enseña el progreso en una notificación.
+        runCatching { androidx.core.content.ContextCompat.startForegroundService(appCtx, android.content.Intent(appCtx, DownloadService::class.java)) }
         scope.launch {
             try {
                 client.ensureSession()
-                pending.forEachIndexed { i, s ->
+                for ((i, s) in pending.withIndex()) {
+                    if (cancelled) break
+                    currentTitle = s.title; progress = i to pending.size
                     status = "Descargando ${i + 1} de ${pending.size}: ${s.title}"
                     val part = File(dir, s.id.safe() + ".part")
                     client.http.newCall(Request.Builder().url(client.rawStreamUrl(s.id)).build()).execute().use { r ->
@@ -100,10 +114,11 @@ object Downloads {
                     synchronized(this@Downloads) { songs[s.id] = s }
                     saveIndex(); version++
                 }
-                status = "Descarga completada (${pending.size} canciones)"
+                status = if (cancelled) "Descarga cancelada" else "Descarga completada (${pending.size} canciones)"
+                message = status
             } catch (e: Exception) {
-                status = "No se pudo descargar: ${e.message ?: e.javaClass.simpleName}"
-            } finally { running = false; version++ }
+                status = "No se pudo descargar: ${e.message ?: e.javaClass.simpleName}"; message = status
+            } finally { running = false; progress = null; version++ }
         }
     }
 

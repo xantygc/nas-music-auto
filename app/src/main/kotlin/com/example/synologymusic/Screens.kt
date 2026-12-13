@@ -285,6 +285,23 @@ private fun OfflineOffer() {
         TextButton({ Services.setOffline(true) }) { Text("Usar modo sin conexión (${Downloads.all().size} canciones descargadas)") }
 }
 
+/** Progreso de la descarga en curso (barra fina y Cancelar) y aviso flotante al terminar; la notificación del sistema lo refleja fuera de la app. */
+@Composable
+private fun DownloadProgress() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Downloads.progress?.let { (done, total) ->
+        Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Descargando ${done + 1} de $total", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                TextButton({ Downloads.cancel() }) { Text("Cancelar") }
+            }
+            LinearProgressIndicator(progress = { if (total > 0) done.toFloat() / total else 0f }, Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)))
+        }
+    }
+    val msg = Downloads.message
+    LaunchedEffect(msg) { if (msg != null) { android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show(); Downloads.message = null } }
+}
+
 /** Descargas: espacio usado, álbumes guardados (con opción de borrarlos) y salida del modo sin conexión. */
 @Composable
 private fun DownloadsScreen(onExitOffline: () -> Unit) {
@@ -608,7 +625,7 @@ private fun AlbumScreen(album: Album) = Loadable(album, { client.songs(album.nam
                     OutlinedButton({ if (done) Downloads.delete(songs.map { it.id }) else Downloads.download(client, songs) },
                         shape = CircleShape, modifier = Modifier.height(44.dp)) {
                         Icon(if (done) Icons.Filled.DownloadDone else Icons.Filled.Download, null); Spacer(Modifier.width(6.dp)); Text(if (done) "Descargado · Quitar" else "Descargar álbum") }
-                    Downloads.status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                    DownloadProgress()
                     Spacer(Modifier.height(8.dp))
                 }
                 OutlinedButton({ PlayerConnection.enqueue(Ids.album(album), album.name, album.artist, client.albumCoverUrl(album.name, album.artist)); android.widget.Toast.makeText(ctx, "Álbum añadido a la cola", android.widget.Toast.LENGTH_SHORT).show() },
