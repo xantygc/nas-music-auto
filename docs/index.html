@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#121212">
 <meta name="description" content="NAS Music Auto: tu música del NAS Synology en el móvil y en Android Auto. Sin anuncios, sin cuentas, sin recopilar datos.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
 <title>NAS Music Auto · Tu NAS, en el coche</title>
 <style>
 :root{--g:#2EE06F;--bg:#121212;--s:#181818;--s2:#282828;--t:#fff;--m:#b3b3b3}
@@ -16,8 +17,7 @@ a{color:var(--g)}
 header.hero{position:relative;padding:4rem 0 3rem;background:radial-gradient(60rem 30rem at 80% -10%,rgba(46,224,111,.22),transparent 60%),radial-gradient(40rem 25rem at 0% 100%,rgba(46,224,111,.10),transparent 60%)}
 .hero .wrap{display:grid;gap:2.5rem;grid-template-columns:1.1fr .9fr;align-items:center}
 .brand{display:inline-flex;align-items:center;gap:.6rem;font-weight:700;letter-spacing:.02em}
-.logo{width:36px;height:36px;border-radius:10px;background:var(--g);display:grid;place-items:center}
-.logo svg{width:22px;height:22px}
+.logo{width:40px;height:40px;border-radius:10px}
 h1{font-size:clamp(2rem,6vw,3.4rem);line-height:1.1;margin:1rem 0}
 h1 em{font-style:normal;color:var(--g)}
 .lead{color:var(--m);font-size:1.15rem;max-width:34rem}
@@ -44,6 +44,13 @@ h2{font-size:clamp(1.5rem,4vw,2.1rem);margin:0 0 .5rem}
 .card svg{width:24px;height:24px;stroke:var(--g);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .card h3{margin:.1rem 0 .3rem;font-size:1.05rem}
 .card p{margin:0;color:var(--m);font-size:.95rem}
+.toc{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1.5rem}
+.toc a{padding:.35rem .9rem;border-radius:999px;background:var(--s2);text-decoration:none;font-size:.9rem}
+.grp{background:var(--s);border:1px solid #2e2e2e;border-radius:18px;padding:1.3rem 1.3rem .6rem;margin:0 0 1.2rem;scroll-margin-top:1rem}
+.gt{margin:0 0 .2rem;font-size:1.3rem;color:var(--g)}
+.grp .sub{margin-bottom:1rem}
+.feat{margin:0;display:grid;gap:.9rem 1.5rem;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.feat dt{font-weight:700}.feat dd{margin:.15rem 0 .6rem;color:var(--m);font-size:.95rem}
 /* coche */
 .car{background:var(--s);border-radius:22px;border:1px solid #2e2e2e;padding:1.2rem;display:grid;gap:1rem;grid-template-columns:1fr 1fr;align-items:center}
 .dash{background:#000;border-radius:14px;padding:1rem;border:4px solid #2a2a2a}
@@ -68,7 +75,7 @@ footer .wrap>*{margin:.3rem 0}
 <header class="hero">
 <div class="wrap">
 <div>
-<div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#000"><path d="M9 3v10.6A3.5 3.5 0 1 0 11 17V7h6V3z"/></svg></span>NAS Music Auto</div>
+<div class="brand"><img class="logo" src="logo.svg" alt="" width="40" height="40">NAS Music Auto</div>
 <h1>Tu NAS, <em>en el coche</em>.</h1>
 <p class="lead">Un reproductor para la música de tu propio NAS Synology, pensado para el móvil y, sobre todo, para Android Auto: explora por artista y álbum, busca con la voz y escucha sin anuncios ni cuentas.</p>
 <div class="cta">
@@ -92,19 +99,15 @@ footer .wrap>*{margin:.3rem 0}
 
 <main>
 <section id="funciones"><div class="wrap">
-<h2>Lo que hace</h2>
-<p class="sub">Todo gira alrededor de tu biblioteca de Audio Station. Esto es lo que incluye hoy la app.</p>
-<div class="cards">
-<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg></div><h3>Inicio a tu medida</h3><p>Reciente, Más escuchado y Favoritas a un toque, tanto en el móvil como en el coche. Se guardan en tu dispositivo, no en el NAS.</p></div>
-<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg></div><h3>Modo radio</h3><p>Activa la radio y, al acabar la canción, la app elige la siguiente de un estilo similar. Música sin fin sin tener que decidir.</p></div>
-<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></div><h3>Búsqueda y voz</h3><p>Busca artistas, álbumes y canciones, o pídelo con la voz desde Android Auto.</p></div>
-<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 12h3M9 6v12M14 3v18M19 8v8M22 12h-1"/></svg></div><h3>Artistas, álbumes y estilos</h3><p>Navega la biblioteca como en cualquier reproductor moderno, con carátulas grandes y un diseño oscuro con acento verde.</p></div>
-<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 20h16"/></svg></div><h3>Descargas y modo sin conexión</h3><p>Descarga lo que quieras para escucharlo sin cobertura (túneles, viajes). Si no hay NAS a mano, entra directamente en modo sin conexión.</p></div>
-<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></div><h3>Cola y repetición</h3><p>Añade canciones o álbumes para escuchar a continuación, reproduce en aleatorio y repite una canción una vez o la lista entera.</p></div>
-<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.4-9.3-9A5.2 5.2 0 0 1 12 6a5.2 5.2 0 0 1 9.3 6C19 16.6 12 21 12 21z"/></svg></div><h3>Favoritas con un botón</h3><p>Marca la canción que suena como favorita desde el reproductor o desde los controles del coche.</p></div>
-<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div><h3>QuickConnect y 2 pasos</h3><p>Conéctate con tu ID de QuickConnect o con tu propia dirección. Compatible con la verificación en dos pasos de DSM.</p></div>
-<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M5 3l14 9-14 9z"/></svg></div><h3>Modo demostración</h3><p>¿Sin NAS a mano? Pulsa «Probar sin NAS» y explora la app con una pequeña biblioteca de ejemplo.</p></div>
-</div>
+<h2>Lo que hace, con detalle</h2>
+<p class="sub">Estas son las funciones que incluye hoy la app, agrupadas por dónde las usas.</p>
+<nav class="toc" aria-label="Secciones"><a href="#movil">Móvil</a><a href="#radio">Radio</a><a href="#auto">Android Auto</a><a href="#descargas">Descargas</a><a href="#conexion">Conexión</a></nav>
+<div class="grp" id="movil"><h3 class="gt">En el móvil</h3><p class="sub">Cinco pestañas inferiores y un reproductor a pantalla completa.</p><dl class="feat"><div><dt>Inicio</dt><dd>Atajos a lo último que has escuchado: la tarjeta «Radio» (arranca desde tu última canción), y las listas Reciente, Más escuchado y Favoritas, además de Todas las canciones y Descargas. Toca «Ver todo» para ver una lista completa.</dd></div><div><dt>Artistas y Álbumes</dt><dd>Navega tu biblioteca con carátulas. Filtra por familia de estilo (Rock, Jazz, Electrónica…) con las etiquetas superiores; en Álbumes puedes ordenar por nombre, año o artista y filtrar por década.</dd></div><div><dt>Estilos</dt><dd>Tus géneros se agrupan automáticamente en familias sencillas (Metal, Punk, Hip-hop, Electrónica, Indie, Jazz, Blues, Clásica, Folk, Latina, Reggae, Soul, Rock, Pop, Bandas sonoras…), de modo que no tengas decenas de etiquetas sueltas.</dd></div><div><dt>Buscar</dt><dd>Escribe y obtén artistas, álbumes y canciones a la vez.</dd></div><div><dt>Álbum y artista</dt><dd>Reproduce un álbum entero o una canción, ponlo en aleatorio, añádelo a la cola o descárgalo. El menú «⋮» de cada canción ofrece «Reproducir a continuación», «Añadir a la cola» e «Iniciar radio desde esta canción».</dd></div><div><dt>Reproductor</dt><dd>Carátula grande, barra para saltar a cualquier punto, anterior/siguiente, repetir la canción una vez, repetir la lista, favorita y radio. Toca el nombre del artista para ver sus álbumes sin interrumpir la música.</dd></div><div><dt>Cola de reproducción</dt><dd>Consulta lo que viene a continuación y quita canciones de la lista desde el propio reproductor. También puedes añadir un álbum, todos los álbumes de un artista o un estilo completo.</dd></div><div><dt>Mini-reproductor y segundo plano</dt><dd>Una barra de reproducción siempre visible y música que sigue sonando con la pantalla apagada, con controles en la notificación.</dd></div></dl></div>
+<div class="grp" id="radio"><h3 class="gt">Radio por estilo</h3><p class="sub">Música continua sin tener que elegir.</p><dl class="feat"><div><dt>Cómo funciona</dt><dd>Actívala en el reproductor o desde la tarjeta «Radio» de Inicio. Cuando quedan pocas canciones, la app añade otras del mismo estilo que la actual, tomadas de tu propia biblioteca.</dd></div><div><dt>Variedad</dt><dd>Evita las últimas 100 canciones y prefiere artistas distintos a los que acaban de sonar. Si una canción no tiene género, recurre a otras del mismo artista.</dd></div></dl></div>
+<div class="grp" id="auto"><h3 class="gt">En Android Auto</h3><p class="sub">Pensada para tocar lo mínimo y llegar rápido a tu música.</p><dl class="feat"><div><dt>Árbol de música</dt><dd>Inicio, Artistas, Álbumes y Géneros. Dentro de un artista ves sus álbumes, y dentro de un álbum sus canciones, con la opción «Añadir álbum a la cola».</dd></div><div><dt>Carpetas por letra</dt><dd>Android Auto limita el tamaño de las listas: si tienes más de 100 artistas o álbumes, se agrupan por letra (A, B, C…, #) con el número de elementos de cada una.</dd></div><div><dt>Inicio en el coche</dt><dd>Radio, Listas de Audio Station, Reciente, Más escuchado, Favoritas y Todas las canciones.</dd></div><div><dt>Aleatorio</dt><dd>«Reproducir en aleatorio» dentro de un estilo o de una lista de Audio Station.</dd></div><div><dt>Botones del reproductor</dt><dd>Favorita, radio, repetir canción una vez y repetir lista, directamente en la pantalla del coche.</dd></div><div><dt>Búsqueda y voz</dt><dd>Busca por texto o dicta frases como «pon el álbum…» o «pon rock de…». La interpretación de frases es sencilla y su resultado depende del asistente de tu coche.</dd></div><div><dt>Reanudar</dt><dd>Al conectar el coche, la reproducción se retoma donde la dejaste.</dd></div><div><dt>Listas de Audio Station</dt><dd>La app puede mostrar las listas de reproducción de tu Audio Station. Es una función reciente, aún en pruebas.</dd></div></dl></div>
+<div class="grp" id="descargas"><h3 class="gt">Descargas y modo sin conexión</h3><p class="sub">Tu música, también sin cobertura.</p><dl class="feat"><div><dt>Descargar un álbum</dt><dd>En la pantalla de un álbum, pulsa «Descargar álbum». La descarga continúa en segundo plano con una notificación de progreso («Descargando 3 de 12») y puedes cancelarla. Para quitarlo, «Descargado · Quitar».</dd></div><div><dt>Pantalla Descargas</dt><dd>Muestra el espacio ocupado y los álbumes guardados; desde ahí puedes borrarlos.</dd></div><div><dt>Modo sin conexión</dt><dd>Desde la pantalla de inicio de sesión, «Entrar en modo sin conexión» te permite usar la app sin hablar con el NAS: solo aparece lo descargado, tanto en el móvil como en Android Auto (artistas, álbumes, estilos, búsqueda y listas).</dd></div><div><dt>Caché de listados</dt><dd>Los listados de tu biblioteca se guardan 24 horas para que la app abra rápido; la actualización manual está en la barra superior. Las carátulas también se guardan en caché.</dd></div></dl></div>
+<div class="grp" id="conexion"><h3 class="gt">Conexión y seguridad</h3><p class="sub">Cuenta tu NAS, no la nuestra: no hay servidores intermedios.</p><dl class="feat"><div><dt>QuickConnect o dirección propia</dt><dd>Escribe tu ID de QuickConnect (por ejemplo, miNAS) o una dirección completa (dominio o VPN).</dd></div><div><dt>Verificación en dos pasos</dt><dd>Si tu cuenta de DSM la usa, la app pide el código y recuerda el dispositivo para no pedirlo cada vez.</dd></div><div><dt>Credenciales</dt><dd>La contraseña se guarda cifrada con el Android Keystore y solo se envía a tu NAS. Las conexiones son siempre HTTPS.</dd></div><div><dt>Modo demostración</dt><dd>«Probar sin NAS» abre la app con una pequeña biblioteca de ejemplo, para curiosear sin configurar nada.</dd></div><div><dt>Cerrar sesión</dt><dd>Borra la dirección, el usuario, la contraseña y la caché de listados.</dd></div></dl></div>
+<div class="grp" id="local"><h3 class="gt">Tus listas, en tu móvil</h3><p class="sub"></p><dl class="feat"><div><dt>Reciente, Más escuchado y Favoritas</dt><dd>Se rellenan mientras escuchas y se guardan solo en el dispositivo (no en el NAS). Marca una favorita con el corazón del reproductor o del coche.</dd></div></dl></div>
 </div></section>
 
 <section><div class="wrap">
