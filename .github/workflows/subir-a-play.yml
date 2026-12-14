@@ -1,0 +1,74 @@
+name: Subir a Google Play
+
+# Sube a Google Play un AAB ya compilado y firmado (no firma nada aquí).
+# El AAB se toma de un asset de una release de este repositorio.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag de la release que contiene el AAB (p. ej. v0.2)"
+        required: true
+        type: string
+      asset:
+        description: "Nombre (o patrón) del asset AAB en esa release"
+        required: true
+        default: "*.aab"
+        type: string
+      track:
+        description: "Pista de Play (alpha = prueba cerrada por defecto)"
+        required: true
+        default: alpha
+        type: string
+      status:
+        description: "Estado de la versión (draft = no se publica hasta que la envíes desde Play Console)"
+        required: true
+        default: draft
+        type: choice
+        options: [draft, completed]
+      release_notes:
+        description: "Notas de versión en español (opcional, máx. 500 caracteres)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: subir-a-play
+  cancel-in-progress: false
+
+jobs:
+  subir:
+    name: Subir AAB
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el AAB de la release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          mkdir -p aab
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET" --dir aab
+          n=$(ls aab/*.aab 2>/dev/null | wc -l)
+          if [ "$n" -ne 1 ]; then echo "Se esperaba exactamente un .aab y hay $n"; ls -la aab; exit 1; fi
+          ls -la aab
+
+      - name: Preparar notas de versión
+        if: ${{ inputs.release_notes != '' }}
+        env:
+          NOTES: ${{ inputs.release_notes }}
+        run: |
+          mkdir -p whatsnew
+          printf '%s' "$NOTES" | head -c 500 > whatsnew/whatsnew-es-ES
+
+      - name: Subir a Google Play
+        # r0adkll/upload-google-play v1.1.5, fijado por SHA
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.nasmusicauto.app
+          releaseFiles: aab/*.aab
+          track: ${{ inputs.track }}
+          status: ${{ inputs.status }}
+          whatsNewDirectory: ${{ inputs.release_notes != '' && 'whatsnew' || '' }}
