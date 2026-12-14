@@ -11,8 +11,8 @@ android {
         applicationId = "com.nasmusicauto.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "1.0.0"
     }
     val ksFile = rootProject.file("keystore.properties")
     val ks = Properties().apply { if (ksFile.exists()) ksFile.inputStream().use { load(it) } }
@@ -23,7 +23,12 @@ android {
         }
     }
     buildTypes {
-        release { signingConfig = signingConfigs.findByName("release") }
+        release {
+            signingConfig = signingConfigs.findByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
     }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

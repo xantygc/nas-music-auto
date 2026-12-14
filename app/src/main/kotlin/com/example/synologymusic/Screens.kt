@@ -86,7 +86,7 @@ fun LoginScreen(onDone: () -> Unit) {
     var needOtp by remember { mutableStateOf(false) }
     var otp by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().padding(28.dp),
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().imePadding().padding(28.dp),
         verticalArrangement = Arrangement.Center) {
         Icon(Icons.Filled.LibraryMusic, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(12.dp))

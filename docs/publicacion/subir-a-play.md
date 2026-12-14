@@ -8,9 +8,9 @@ El workflow **Subir a Google Play** (`.github/workflows/subir-a-play.yml`) sube 
 3. Secreto del repositorio `PLAY_SERVICE_ACCOUNT_JSON` con el contenido completo del JSON de la cuenta de servicio.
 
 ## Uso
-1. Adjunta el AAB (por ejemplo `nas-music-auto-2-0.2.aab`) como asset de una release del repositorio. Debe haber un solo `.aab` en esa release.
+1. Adjunta el AAB (por ejemplo `nas-music-auto-3-1.0.0.aab`) como asset de una release del repositorio. Debe haber un solo `.aab` en esa release.
 2. Actions › Subir a Google Play › Run workflow, con:
-   - `release_tag`: el tag de la release (p. ej. `v0.2`).
+   - `release_tag`: el tag de la release (p. ej. `v1.0.0`).
    - `asset`: nombre o patrón del AAB (por defecto `*.aab`).
    - `track`: `alpha` es la prueba cerrada por defecto. Si tu pista cerrada tiene otro nombre, ponlo aquí.
    - `status`: `draft` por defecto. La versión queda como borrador en Play Console y la envías tú a revisión. Usa `completed` solo si quieres publicarla directamente.
