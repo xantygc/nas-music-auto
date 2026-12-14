@@ -28,4 +28,4 @@ Aplicación independiente. No está afiliada, patrocinada ni respaldada por Syno
 - No uses logos ni capturas de la interfaz de Synology.
 
 ## Contacto
-Correo: [TU CORREO] · Política de privacidad: [URL pública de privacidad.html]
+Correo: santiago.gonzalez.courel@gmail.com · Política de privacidad: https://xantygc.github.io/nas-music-auto/privacidad.html

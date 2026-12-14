@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#121212">
+<meta name="description" content="NAS Music Auto: tu música del NAS Synology en el móvil y en Android Auto. Sin anuncios, sin cuentas, sin recopilar datos.">
+<title>NAS Music Auto · Tu NAS, en el coche</title>
+<style>
+:root{--g:#2EE06F;--bg:#121212;--s:#181818;--s2:#282828;--t:#fff;--m:#b3b3b3}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--t);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:hidden}
+a{color:var(--g)}
+.wrap{max-width:1000px;margin:0 auto;padding:0 1.25rem}
+header.hero{position:relative;padding:4rem 0 3rem;background:radial-gradient(60rem 30rem at 80% -10%,rgba(46,224,111,.22),transparent 60%),radial-gradient(40rem 25rem at 0% 100%,rgba(46,224,111,.10),transparent 60%)}
+.hero .wrap{display:grid;gap:2.5rem;grid-template-columns:1.1fr .9fr;align-items:center}
+.brand{display:inline-flex;align-items:center;gap:.6rem;font-weight:700;letter-spacing:.02em}
+.logo{width:36px;height:36px;border-radius:10px;background:var(--g);display:grid;place-items:center}
+.logo svg{width:22px;height:22px}
+h1{font-size:clamp(2rem,6vw,3.4rem);line-height:1.1;margin:1rem 0}
+h1 em{font-style:normal;color:var(--g)}
+.lead{color:var(--m);font-size:1.15rem;max-width:34rem}
+.cta{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1.5rem}
+.btn{display:inline-block;padding:.75rem 1.3rem;border-radius:999px;font-weight:700;text-decoration:none;background:var(--g);color:#000}
+.btn.o{background:transparent;color:var(--t);border:1px solid #535353}
+.note{color:var(--m);font-size:.85rem;margin-top:1rem}
+/* maqueta de móvil */
+.phone{width:min(260px,70vw);margin:0 auto;background:#000;border:6px solid #2a2a2a;border-radius:34px;padding:14px 12px;box-shadow:0 30px 60px rgba(0,0,0,.6),0 0 80px rgba(46,224,111,.15)}
+.phone h4{margin:.2rem 0 .6rem;font-size:1rem}
+.cov{aspect-ratio:1;border-radius:10px;display:grid;place-items:center;font-weight:800;color:#000}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cap{font-size:.7rem;color:var(--m);margin:.25rem 0 .5rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini{display:flex;align-items:center;gap:8px;background:var(--s2);border-radius:10px;padding:6px;margin-top:6px;font-size:.72rem}
+.mini .cov{width:34px;font-size:.8rem}
+.bar{height:3px;background:#535353;border-radius:3px;margin-top:6px}.bar i{display:block;height:100%;width:42%;background:var(--g);border-radius:3px}
+section{padding:3.5rem 0}
+h2{font-size:clamp(1.5rem,4vw,2.1rem);margin:0 0 .5rem}
+.sub{color:var(--m);max-width:38rem;margin:0 0 2rem}
+.cards{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.card{background:var(--s);border:1px solid #2e2e2e;border-radius:16px;padding:1.2rem;transition:transform .2s,border-color .2s}
+.card:hover{transform:translateY(-4px);border-color:var(--g)}
+.card .ic{width:44px;height:44px;border-radius:12px;background:rgba(46,224,111,.14);display:grid;place-items:center;margin-bottom:.7rem}
+.card svg{width:24px;height:24px;stroke:var(--g);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.card h3{margin:.1rem 0 .3rem;font-size:1.05rem}
+.card p{margin:0;color:var(--m);font-size:.95rem}
+/* coche */
+.car{background:var(--s);border-radius:22px;border:1px solid #2e2e2e;padding:1.2rem;display:grid;gap:1rem;grid-template-columns:1fr 1fr;align-items:center}
+.dash{background:#000;border-radius:14px;padding:1rem;border:4px solid #2a2a2a}
+.row{display:flex;align-items:center;gap:.7rem;padding:.55rem .6rem;border-radius:10px;background:var(--s2);margin:.4rem 0;font-weight:600}
+.row b{display:grid;place-items:center;width:34px;height:34px;border-radius:8px;background:var(--g);color:#000}
+.steps{counter-reset:s;list-style:none;padding:0;margin:0}
+.steps li{counter-increment:s;display:flex;gap:.8rem;margin:0 0 1rem}
+.steps li:before{content:counter(s);flex:none;width:30px;height:30px;border-radius:50%;background:var(--g);color:#000;font-weight:800;display:grid;place-items:center}
+.eq{display:flex;gap:4px;align-items:flex-end;height:36px;margin:1rem 0 0}
+.eq i{width:6px;background:var(--g);border-radius:3px;animation:b 1.1s ease-in-out infinite}
+.eq i:nth-child(2){animation-delay:.15s}.eq i:nth-child(3){animation-delay:.3s}.eq i:nth-child(4){animation-delay:.45s}.eq i:nth-child(5){animation-delay:.6s}
+@keyframes b{0%,100%{height:20%}50%{height:100%}}
+@media(prefers-reduced-motion:reduce){.eq i{animation:none;height:60%}html{scroll-behavior:auto}.card{transition:none}}
+.privacy{background:linear-gradient(135deg,rgba(46,224,111,.14),transparent);border:1px solid #2e5a3e;border-radius:18px;padding:1.5rem}
+.privacy ul{margin:.5rem 0 0;padding-left:1.2rem;color:var(--m)}
+footer{border-top:1px solid #2e2e2e;padding:2rem 0 3rem;color:var(--m);font-size:.88rem}
+footer .wrap>*{margin:.3rem 0}
+@media(max-width:760px){.hero .wrap,.car{grid-template-columns:1fr}header.hero{padding-top:2.5rem}}
+</style>
+</head>
+<body>
+<header class="hero">
+<div class="wrap">
+<div>
+<div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#000"><path d="M9 3v10.6A3.5 3.5 0 1 0 11 17V7h6V3z"/></svg></span>NAS Music Auto</div>
+<h1>Tu NAS, <em>en el coche</em>.</h1>
+<p class="lead">Un reproductor para la música de tu propio NAS Synology, pensado para el móvil y, sobre todo, para Android Auto: explora por artista y álbum, busca con la voz y escucha sin anuncios ni cuentas.</p>
+<div class="cta">
+<a class="btn" href="#funciones">Ver funciones</a>
+<a class="btn o" href="https://github.com/xantygc/nas-music-auto">Código en GitHub</a>
+</div>
+<p class="note">Aplicación independiente, de código abierto (AGPL-3.0). No está afiliada, patrocinada ni respaldada por Synology Inc.</p>
+</div>
+<div class="phone" role="img" aria-label="Maqueta de la pantalla de inicio de la app: carátulas, listas y mini-reproductor">
+<h4>Inicio</h4>
+<div class="grid2">
+<div><div class="cov" style="background:linear-gradient(135deg,#2EE06F,#0b6b3a)">♪</div><div class="cap">Radio · desde tu canción</div></div>
+<div><div class="cov" style="background:linear-gradient(135deg,#ffb347,#ff6b6b)">★</div><div class="cap">Más escuchado</div></div>
+<div><div class="cov" style="background:linear-gradient(135deg,#6ec6ff,#5b5bff)">⏱</div><div class="cap">Reciente</div></div>
+<div><div class="cov" style="background:linear-gradient(135deg,#ff8ad8,#9b59ff)">♥</div><div class="cap">Favoritas</div></div>
+</div>
+<div class="mini"><div class="cov" style="background:var(--g)">♪</div><div style="flex:1;min-width:0"><div>Canción en curso</div><div class="bar"><i></i></div></div><span aria-hidden="true">❚❚</span></div>
+</div>
+</div>
+</header>
+
+<main>
+<section id="funciones"><div class="wrap">
+<h2>Lo que hace</h2>
+<p class="sub">Todo gira alrededor de tu biblioteca de Audio Station. Esto es lo que incluye hoy la app.</p>
+<div class="cards">
+<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg></div><h3>Inicio a tu medida</h3><p>Reciente, Más escuchado y Favoritas a un toque, tanto en el móvil como en el coche. Se guardan en tu dispositivo, no en el NAS.</p></div>
+<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg></div><h3>Modo radio</h3><p>Activa la radio y, al acabar la canción, la app elige la siguiente de un estilo similar. Música sin fin sin tener que decidir.</p></div>
+<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></div><h3>Búsqueda y voz</h3><p>Busca artistas, álbumes y canciones, o pídelo con la voz desde Android Auto.</p></div>
+<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 12h3M9 6v12M14 3v18M19 8v8M22 12h-1"/></svg></div><h3>Artistas, álbumes y estilos</h3><p>Navega la biblioteca como en cualquier reproductor moderno, con carátulas grandes y un diseño oscuro con acento verde.</p></div>
+<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 20h16"/></svg></div><h3>Descargas y modo sin conexión</h3><p>Descarga lo que quieras para escucharlo sin cobertura (túneles, viajes). Si no hay NAS a mano, entra directamente en modo sin conexión.</p></div>
+<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></div><h3>Cola y repetición</h3><p>Añade canciones o álbumes para escuchar a continuación, reproduce en aleatorio y repite una canción una vez o la lista entera.</p></div>
+<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.4-9.3-9A5.2 5.2 0 0 1 12 6a5.2 5.2 0 0 1 9.3 6C19 16.6 12 21 12 21z"/></svg></div><h3>Favoritas con un botón</h3><p>Marca la canción que suena como favorita desde el reproductor o desde los controles del coche.</p></div>
+<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div><h3>QuickConnect y 2 pasos</h3><p>Conéctate con tu ID de QuickConnect o con tu propia dirección. Compatible con la verificación en dos pasos de DSM.</p></div>
+<div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M5 3l14 9-14 9z"/></svg></div><h3>Modo demostración</h3><p>¿Sin NAS a mano? Pulsa «Probar sin NAS» y explora la app con una pequeña biblioteca de ejemplo.</p></div>
+</div>
+</div></section>
+
+<section><div class="wrap">
+<div class="car">
+<div class="dash" role="img" aria-label="Maqueta de la pantalla de Android Auto con carpetas de música">
+<div class="row"><b>⌂</b>Inicio</div>
+<div class="row"><b>♪</b>Artistas</div>
+<div class="row"><b>◉</b>Álbumes</div>
+<div class="row"><b>A</b>Letras A-Z</div>
+<div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+</div>
+<div>
+<h2>Hecha para el coche</h2>
+<p class="sub" style="margin-bottom:1rem">Android Auto limita cuántos elementos caben en una lista. Por eso, cuando tu biblioteca es grande, la app agrupa artistas y álbumes en carpetas por letra, para que llegues a tu música en pocos toques y sin distraerte.</p>
+<ul style="color:var(--m);padding-left:1.1rem;margin:0">
+<li>Árbol Artistas → Álbumes → Canciones</li>
+<li>Búsqueda y órdenes por voz</li>
+<li>Botones de favorita, radio y repetición en el reproductor del coche</li>
+<li>Reanuda donde lo dejaste al conectar el coche</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section><div class="wrap">
+<h2>Empieza en 3 pasos</h2>
+<p class="sub">Necesitas un NAS Synology con Audio Station y una cuenta con acceso a tu música.</p>
+<ol class="steps">
+<li><div><strong>Conecta tu NAS.</strong> Escribe tu ID de QuickConnect (o tu dirección), usuario y contraseña. Si usas verificación en dos pasos, la app te pedirá el código.</div></li>
+<li><div><strong>Explora y reproduce.</strong> Navega por artistas, álbumes y estilos, o busca lo que quieras.</div></li>
+<li><div><strong>Conecta el coche.</strong> Abre NAS Music Auto en la pantalla de Android Auto y sigue donde lo dejaste.</div></li>
+</ol>
+</div></section>
+
+<section><div class="wrap">
+<div class="privacy">
+<h2>Tu música es tuya</h2>
+<ul>
+<li>Sin anuncios, sin cuentas de usuario y sin analíticas.</li>
+<li>Tu contraseña se guarda cifrada en tu dispositivo y solo se envía a tu NAS.</li>
+<li>Tu música no pasa por servidores del desarrollador.</li>
+</ul>
+<p style="margin-bottom:0"><a href="privacidad.html">Leer la política de privacidad completa</a></p>
+</div>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+<div><a href="privacidad.html">Política de privacidad</a> · <a href="https://github.com/xantygc/nas-music-auto">Código fuente (AGPL-3.0)</a> · <a href="mailto:santiago.gonzalez.courel@gmail.com">Contacto</a></div>
+<div>© 2026 Santiago González Courel. NAS Music Auto es una aplicación independiente y no está afiliada, patrocinada ni respaldada por Synology Inc. Synology y Audio Station son marcas de sus respectivos propietarios. Android Auto es una marca de Google LLC.</div>
+</div></footer>
+</body>
+</html>
